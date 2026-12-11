@@ -3,68 +3,93 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Website Testing Tool</title>
+<title>Website Testing Tool — by Aditya</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #0f1117; --panel: #171a23; --border: #2a2f3d; --text: #e7e9ee;
-    --muted: #9aa1b2; --accent: #6c7bff; --accent2: #22c55e; --danger: #ef4444;
+    --bg: #0c0e14; --panel: #151821; --panel2: #1a1e29; --border: #262b38; --text: #eef0f5;
+    --muted: #8f97ab; --accent: #7c8cff; --accent-dim: #5a63d8; --accent2: #27d583; --danger: #f0556b;
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; font-family: 'Segoe UI', system-ui, sans-serif;
-    background: var(--bg); color: var(--text); min-height: 100vh;
+    margin: 0; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text); min-height: 100vh;
   }
   header {
-    padding: 28px 32px 12px; border-bottom: 1px solid var(--border);
+    padding: 30px 32px 16px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 14px;
   }
-  header h1 { margin: 0 0 4px; font-size: 22px; }
-  header p { margin: 0; color: var(--muted); font-size: 14px; }
-  .wrap { max-width: 920px; margin: 0 auto; padding: 24px 20px 60px; }
+  header img { width: 38px; height: 38px; border-radius: 9px; flex-shrink: 0; }
+  header h1 { margin: 0 0 3px; font-size: 21px; letter-spacing: -.2px; }
+  header p { margin: 0; color: var(--muted); font-size: 13.5px; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 26px 20px 20px; }
   .card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-    padding: 22px; margin-bottom: 20px;
+    background: var(--panel);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 20px 22px; margin-bottom: 18px;
   }
-  .card h2 { margin-top: 0; font-size: 16px; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
-  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  .card h2 {
+    margin-top: 0; font-size: 13px; color: var(--muted); font-weight: 700;
+    letter-spacing: 1px; text-transform: uppercase;
+  }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; font-weight: 500; }
   input[type=text], input[type=password], input[type=url], textarea {
-    width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
-    background: #0d0f16; color: var(--text); font-size: 14px; font-family: inherit;
+    width: 100%; padding: 11px 13px; border-radius: 9px; border: 1px solid var(--border);
+    background: #0b0d13; color: var(--text); font-size: 14px; font-family: inherit;
+    transition: border-color .15s ease, box-shadow .15s ease;
   }
-  textarea { min-height: 70px; resize: vertical; }
+  input:focus, textarea:focus {
+    outline: none; border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(124,140,255,.15);
+  }
+  textarea { min-height: 72px; resize: vertical; line-height: 1.5; }
   .row { display: flex; gap: 14px; }
   .row > div { flex: 1; }
   .btns { display: flex; gap: 12px; margin-top: 18px; flex-wrap: wrap; }
   button {
-    cursor: pointer; border: none; border-radius: 8px; padding: 11px 18px;
-    font-size: 14px; font-weight: 600; transition: transform .1s ease;
+    cursor: pointer; border: none; border-radius: 9px; padding: 12px 20px;
+    font-size: 14px; font-weight: 600; font-family: inherit;
+    transition: transform .08s ease, filter .15s ease;
   }
   button:active { transform: scale(0.97); }
+  button:hover:not(:disabled) { filter: brightness(1.08); }
   .btn-primary { background: var(--accent); color: white; }
-  .btn-secondary { background: #262b3a; color: var(--text); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .btn-secondary { background: #20242f; color: var(--text); border: 1px solid var(--border); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
   #progressWrap { display: none; }
-  .bar-bg { background: #0d0f16; border-radius: 8px; height: 10px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-bg { background: #0b0d13; border-radius: 8px; height: 9px; overflow: hidden; border: 1px solid var(--border); }
   .bar-fill { background: linear-gradient(90deg, var(--accent), var(--accent2)); height: 100%; width: 0%; transition: width .3s ease; }
   #logBox {
-    background: #0a0c12; border: 1px solid var(--border); border-radius: 8px;
-    padding: 12px; height: 220px; overflow-y: auto; font-family: Consolas, monospace;
-    font-size: 12.5px; color: #c9cedb; margin-top: 12px; white-space: pre-wrap;
+    background: #090a10; border: 1px solid var(--border); border-radius: 9px;
+    padding: 13px; height: 220px; overflow-y: auto; font-family: 'Consolas', 'SFMono-Regular', monospace;
+    font-size: 12.5px; color: #b7bdcc; margin-top: 12px; white-space: pre-wrap; line-height: 1.6;
   }
   #resultBox { display: none; text-align: center; }
-  #resultBox .big { font-size: 40px; margin-bottom: 6px; }
+  #resultBox .big { font-size: 38px; margin-bottom: 4px; }
   .download-btn {
-    background: var(--accent2); color: #06220f; display: inline-block; margin-top: 10px;
-    padding: 13px 26px; border-radius: 9px; text-decoration: none; font-weight: 700; font-size: 15px;
+    background: var(--accent2); color: #052a16; display: inline-block; margin-top: 10px;
+    padding: 13px 28px; border-radius: 8px; text-decoration: none; font-weight: 700; font-size: 15px;
   }
   .error-text { color: var(--danger); margin-top: 10px; font-size: 13px; }
-  .badge { display:inline-block; background:#262b3a; color: var(--muted); padding: 2px 8px; border-radius:6px; font-size:11px; margin-left:8px; }
+  .badge { display:inline-block; background:#20242f; color: var(--muted); padding: 3px 9px; border-radius:6px; font-size:11px; margin-left:8px; font-weight: 500; }
+  footer {
+    text-align: center; padding: 10px 20px 36px; color: var(--muted); font-size: 12.5px;
+  }
+  footer span { color: var(--text); font-weight: 600; }
 </style>
 </head>
 <body>
 <header>
-  <h1>🔍 Website Testing Tool</h1>
-  <p>URL daalo, login do (optional), aur test chalao — UI, network aur console issues ki DOCX report milegi.</p>
+  <img src="favicon.svg" alt="logo" />
+  <div>
+    <h1>Website Testing Tool</h1>
+    <p>URL daalo, login do (optional), aur test chalao — UI, network aur console issues ki DOCX report milegi.</p>
+  </div>
 </header>
 <div class="wrap">
 
@@ -111,6 +136,8 @@
 
   <p class="error-text" id="errorText"></p>
 </div>
+
+<footer>Created by <span>Aditya</span></footer>
 
 <script src="app.js"></script>
 </body>
