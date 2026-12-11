@@ -277,6 +277,68 @@ async function captureUiState(page, job, screenshotPath, label) {
       return out.slice(0, 5);
     }).catch(() => []);
     formFindings.forEach(f => uiIssues.push(f));
+
+    // Give async content (loaders, spinners, lazy data) real time to resolve before judging it stuck.
+    await page.waitForTimeout(2500);
+
+    const spinnerFindings = await page.evaluate(() => {
+      const out = [];
+      const nodes = Array.from(document.querySelectorAll('*'));
+      let count = 0;
+      const samples = [];
+      for (const el of nodes) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility === 'hidden' || style.display === 'none') continue;
+        const cls = (el.className && el.className.toString) ? el.className.toString() : '';
+        const nameHint = /spin|loader|loading|progress/i.test(cls);
+        const aspect = rect.width > 0 ? rect.height / rect.width : 0;
+        const shapeHint = rect.width >= 8 && rect.width <= 90 && aspect > 0.55 && aspect < 1.8 && (el.innerText || '').trim() === '';
+        const looksLikeLoader = (nameHint || el.tagName === 'circle' || shapeHint);
+        const hasRotateOrDashAnim = /rotate|spin|dash|progress|load/i.test(style.animationName || '');
+        const isSpinningForever = style.animationIterationCount === 'infinite' && style.animationName && style.animationName !== 'none'
+          && (nameHint || el.tagName === 'circle' || hasRotateOrDashAnim || shapeHint);
+        if (looksLikeLoader && isSpinningForever) {
+          count++;
+          if (samples.length < 2) {
+            const parent = el.closest('[class]') || el.parentElement;
+            const context = parent ? (parent.innerText || '').trim().slice(0, 40) : '';
+            samples.push(context || '(unlabeled section)');
+          }
+        }
+      }
+      return { count, samples };
+    }).catch(() => ({ count: 0, samples: [] }));
+    if (spinnerFindings.count > 0) {
+      uiIssues.push(`Loading spinner never finishes: ${spinnerFindings.count} loading indicator(s) are still spinning after waiting for the page to settle (e.g. near "${spinnerFindings.samples.join('", "')}") — this content appears to be stuck loading and may never show real data.`);
+    }
+
+    const duplicateFindings = await page.evaluate(() => {
+      const out = [];
+      const seenTexts = new Set();
+      const containers = Array.from(document.querySelectorAll('ul, ol, [role="list"], [class*="list" i], [class*="group" i]')).slice(0, 60);
+      for (const c of containers) {
+        const children = Array.from(c.children).filter(ch => {
+          const r = ch.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        if (children.length < 3) continue;
+        const texts = children.map(ch => (ch.innerText || '').trim().replace(/\s+/g, ' ')).filter(t => t.length > 2 && t.length < 60);
+        if (texts.length < 3) continue;
+        const counts = {};
+        texts.forEach(t => { counts[t] = (counts[t] || 0) + 1; });
+        for (const [t, n] of Object.entries(counts)) {
+          if (n >= 3 && !seenTexts.has(t)) {
+            seenTexts.add(t);
+            out.push(`"${t}" appears ${n} times in the same list — looks like duplicated content rather than ${n} distinct items.`);
+          }
+        }
+        if (out.length >= 5) break;
+      }
+      return out;
+    }).catch(() => []);
+    duplicateFindings.forEach(f => uiIssues.push(`Duplicate content: ${f}`));
   } catch (e) {
     uiIssues.push(`UI check error: ${e.message}`);
   }
@@ -559,6 +621,18 @@ function uiActualExpected(issue) {
     return {
       actual: 'The page does not set a descriptive browser tab title.',
       expected: 'Each page/section should set a clear, descriptive title for accessibility, SEO, and multi-tab navigation.',
+    };
+  }
+  if (issue.startsWith('Loading spinner never finishes:')) {
+    return {
+      actual: issue.replace('Loading spinner never finishes: ', ''),
+      expected: 'The loading indicator should disappear once the real content (e.g. duration, value, data) has loaded, within a few seconds. It should never spin forever.',
+    };
+  }
+  if (issue.startsWith('Duplicate content:')) {
+    return {
+      actual: issue.replace('Duplicate content: ', ''),
+      expected: 'Each item in a list should be a distinct, correctly-loaded entry — not the same content repeated multiple times.',
     };
   }
   if (issue.startsWith('Dead link:')) {
