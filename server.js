@@ -376,6 +376,16 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
 }
 
 const CATEGORY_OF = { UI: 'Frontend', Console: 'Frontend', 'Page Error': 'Frontend', Network: 'Backend' };
+const BRAND = '1F4E79';
+const ACCENT_RED = 'B00020';
+const ACCENT_GREEN = '1B6E3C';
+
+const HOW_IT_HAPPENS = {
+  UI: 'This was spotted by visually checking the page. It happens every time this page is opened, so any visitor will see it.',
+  Network: 'A background request this page makes (visible in the browser DevTools → Network tab) failed or returned an error. It happens every time this page loads, in the background, so a user may not notice it directly, but it can cause missing content or broken features.',
+  Console: 'The browser logged a JavaScript error while this page was running (visible in DevTools → Console). It occurs every time this page runs the same code path, and can silently break functionality for all visitors.',
+  'Page Error': 'An uncaught JavaScript exception crashed part of the page while it was running. It happens every time this page hits the same code path, and can stop that part of the page from working for every visitor.',
+};
 
 function issuesForPage(r) {
   return [
@@ -391,18 +401,11 @@ async function buildDocxReport(jobId, targetUrl, results) {
     sum + r.consoleErrors.length + r.pageErrors.length + r.networkIssues.length + r.uiIssues.length, 0);
 
   const summaryRows = [
-    new TableRow({ children: [
-      cell('Target URL', true), cell(targetUrl, false)
-    ]}),
-    new TableRow({ children: [
-      cell('Pages tested', true), cell(String(results.length), false)
-    ]}),
-    new TableRow({ children: [
-      cell('Total issues found', true), cell(String(totalIssues), false)
-    ]}),
-    new TableRow({ children: [
-      cell('Generated on', true), cell(new Date().toLocaleString(), false)
-    ]}),
+    new TableRow({ children: [cell('Website Tested', true), cell(targetUrl, false)] }),
+    new TableRow({ children: [cell('Sections Tested', true), cell(String(results.length), false)] }),
+    new TableRow({ children: [cell('Total Issues Found', true), cell(String(totalIssues), false)] }),
+    new TableRow({ children: [cell('Tested By', true), cell('QA Aditya Kumar', false)] }),
+    new TableRow({ children: [cell('Date Generated', true), cell(new Date().toLocaleString(), false)] }),
   ];
 
   const overviewRows = [
@@ -419,8 +422,17 @@ async function buildDocxReport(jobId, targetUrl, results) {
   ];
 
   const children = [
+    new Paragraph({
+      children: [new TextRun({ text: 'QA Aditya Kumar', bold: true, size: 22, color: BRAND })],
+    }),
     new Paragraph({ text: 'Website Testing Report', heading: HeadingLevel.TITLE }),
-    new Paragraph({ text: '' }),
+    new Paragraph({
+      spacing: { before: 100, after: 200 },
+      children: [
+        new TextRun({ text: 'Website Tested: ', bold: true, size: 26 }),
+        new TextRun({ text: targetUrl, size: 26, color: BRAND, underline: {} }),
+      ],
+    }),
     new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: summaryRows }),
     new Paragraph({ text: '' }),
     new Paragraph({ text: 'Summary — What Works, What Doesn\'t', heading: HeadingLevel.HEADING_1 }),
@@ -440,25 +452,30 @@ async function buildDocxReport(jobId, targetUrl, results) {
           bullet: { level: 0 },
           children: [
             new TextRun({ text: `[${i + 1}. ${r.title || r.url}] `, bold: true }),
-            new TextRun({ text: `(${cat}) ` , italics: true }),
+            new TextRun({ text: `(${cat}) `, italics: true }),
             new TextRun({ text: issue }),
           ]
         }));
       });
     });
     if (!found) {
-      children.push(new Paragraph({ children: [new TextRun({ text: `No ${category.toLowerCase()} issues found.`, color: '2E7D32' })] }));
+      children.push(new Paragraph({ children: [new TextRun({ text: `No ${category.toLowerCase()} issues found.`, color: ACCENT_GREEN })] }));
     }
     children.push(new Paragraph({ text: '' }));
   }
 
-  children.push(new Paragraph({ text: 'Section-by-Section Findings', heading: HeadingLevel.HEADING_1 }));
+  children.push(new Paragraph({ text: 'Section-by-Section Findings', heading: HeadingLevel.HEADING_1, pageBreakBefore: true }));
 
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
+    children.push(new Paragraph({
+      text: `${i + 1}. ${r.title || '(no title)'}`,
+      heading: HeadingLevel.HEADING_2,
+      pageBreakBefore: i > 0,
+      spacing: { before: 200 },
+    }));
+    children.push(new Paragraph({ children: [new TextRun({ text: r.url, italics: true, color: '555555' })] }));
     children.push(new Paragraph({ text: '' }));
-    children.push(new Paragraph({ text: `${i + 1}. ${r.title || '(no title)'}`, heading: HeadingLevel.HEADING_2 }));
-    children.push(new Paragraph({ children: [new TextRun({ text: r.url, italics: true })] }));
 
     if (fs.existsSync(r.screenshotPath)) {
       try {
@@ -470,6 +487,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
         const w = maxW;
         const h = Math.round(maxW * ratio) > 750 ? 750 : Math.round(maxW * ratio);
         children.push(new Paragraph({
+          alignment: AlignmentType.CENTER,
           children: [new ImageRun({
             data: imgData,
             transformation: { width: w, height: h },
@@ -481,22 +499,35 @@ async function buildDocxReport(jobId, targetUrl, results) {
       }
     }
 
+    children.push(new Paragraph({ text: '' }));
+
     const allIssues = issuesForPage(r);
 
     if (allIssues.length === 0) {
       children.push(new Paragraph({
-        children: [new TextRun({ text: '✔ No issues detected on this page.', color: '2E7D32', bold: true })]
+        children: [new TextRun({ text: '✔ No issues detected on this section.', color: ACCENT_GREEN, bold: true })]
       }));
     } else {
       children.push(new Paragraph({
-        children: [new TextRun({ text: `⚠ ${allIssues.length} issue(s) found:`, bold: true, color: 'C62828' })]
+        children: [new TextRun({ text: `⚠ ${allIssues.length} issue(s) found on this section:`, bold: true, color: ACCENT_RED })]
       }));
-      for (const [cat, issue] of allIssues) {
+      allIssues.forEach(([cat, issue], idx) => {
+        children.push(new Paragraph({
+          spacing: { before: 150 },
+          children: [new TextRun({ text: `Issue ${idx + 1} — [${CATEGORY_OF[cat] || 'Other'} / ${cat}]`, bold: true, color: BRAND })]
+        }));
         children.push(new Paragraph({
           bullet: { level: 0 },
-          children: [new TextRun({ text: `[${CATEGORY_OF[cat] || 'Other'} — ${cat}] `, bold: true }), new TextRun({ text: issue })]
+          children: [new TextRun({ text: 'What was found: ', bold: true }), new TextRun({ text: issue })]
         }));
-      }
+        children.push(new Paragraph({
+          bullet: { level: 0 },
+          children: [
+            new TextRun({ text: 'How it happens: ', bold: true }),
+            new TextRun({ text: HOW_IT_HAPPENS[cat] || 'This was observed while testing this section.', italics: true }),
+          ]
+        }));
+      });
     }
   }
 
@@ -510,8 +541,8 @@ async function buildDocxReport(jobId, targetUrl, results) {
 function cell(text, shaded) {
   return new TableCell({
     width: { size: 30, type: WidthType.PERCENTAGE },
-    shading: shaded ? { type: ShadingType.CLEAR, fill: 'EEEEEE' } : undefined,
-    children: [new Paragraph({ children: [new TextRun({ text, bold: shaded })] })],
+    shading: shaded ? { type: ShadingType.CLEAR, fill: 'E8EEF5' } : undefined,
+    children: [new Paragraph({ children: [new TextRun({ text, bold: shaded, color: shaded ? BRAND : undefined })] })],
   });
 }
 
