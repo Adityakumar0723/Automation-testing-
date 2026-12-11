@@ -375,6 +375,17 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
   }
 }
 
+const CATEGORY_OF = { UI: 'Frontend', Console: 'Frontend', 'Page Error': 'Frontend', Network: 'Backend' };
+
+function issuesForPage(r) {
+  return [
+    ...r.uiIssues.map(x => ['UI', x]),
+    ...r.networkIssues.map(x => ['Network', x]),
+    ...r.consoleErrors.map(x => ['Console', x]),
+    ...r.pageErrors.map(x => ['Page Error', x]),
+  ];
+}
+
 async function buildDocxReport(jobId, targetUrl, results) {
   const totalIssues = results.reduce((sum, r) =>
     sum + r.consoleErrors.length + r.pageErrors.length + r.networkIssues.length + r.uiIssues.length, 0);
@@ -415,8 +426,33 @@ async function buildDocxReport(jobId, targetUrl, results) {
     new Paragraph({ text: 'Summary — What Works, What Doesn\'t', heading: HeadingLevel.HEADING_1 }),
     new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: overviewRows }),
     new Paragraph({ text: '' }),
-    new Paragraph({ text: 'Section-by-Section Findings', heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ text: 'Bugs by Category', heading: HeadingLevel.HEADING_1 }),
   ];
+
+  for (const category of ['Frontend', 'Backend']) {
+    children.push(new Paragraph({ text: category, heading: HeadingLevel.HEADING_2 }));
+    let found = false;
+    results.forEach((r, i) => {
+      const matches = issuesForPage(r).filter(([cat]) => CATEGORY_OF[cat] === category);
+      matches.forEach(([cat, issue]) => {
+        found = true;
+        children.push(new Paragraph({
+          bullet: { level: 0 },
+          children: [
+            new TextRun({ text: `[${i + 1}. ${r.title || r.url}] `, bold: true }),
+            new TextRun({ text: `(${cat}) ` , italics: true }),
+            new TextRun({ text: issue }),
+          ]
+        }));
+      });
+    });
+    if (!found) {
+      children.push(new Paragraph({ children: [new TextRun({ text: `No ${category.toLowerCase()} issues found.`, color: '2E7D32' })] }));
+    }
+    children.push(new Paragraph({ text: '' }));
+  }
+
+  children.push(new Paragraph({ text: 'Section-by-Section Findings', heading: HeadingLevel.HEADING_1 }));
 
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
@@ -445,12 +481,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
       }
     }
 
-    const allIssues = [
-      ...r.uiIssues.map(x => ['UI', x]),
-      ...r.networkIssues.map(x => ['Network', x]),
-      ...r.consoleErrors.map(x => ['Console', x]),
-      ...r.pageErrors.map(x => ['Page Error', x]),
-    ];
+    const allIssues = issuesForPage(r);
 
     if (allIssues.length === 0) {
       children.push(new Paragraph({
@@ -463,7 +494,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
       for (const [cat, issue] of allIssues) {
         children.push(new Paragraph({
           bullet: { level: 0 },
-          children: [new TextRun({ text: `[${cat}] `, bold: true }), new TextRun({ text: issue })]
+          children: [new TextRun({ text: `[${CATEGORY_OF[cat] || 'Other'} — ${cat}] `, bold: true }), new TextRun({ text: issue })]
         }));
       }
     }
