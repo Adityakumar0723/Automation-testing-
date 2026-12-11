@@ -827,7 +827,8 @@ async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
 
       allIssues.forEach(([cat, issue], idx) => {
         categoryTally[cat] = (categoryTally[cat] || 0) + 1;
-        const ae = cat === 'UI' ? uiActualExpected(issue) : (ACTUAL_EXPECTED[cat] || { actual: issue, expected: 'This should work without error.' });
+        const aeBase = cat === 'UI' ? uiActualExpected(issue) : (ACTUAL_EXPECTED[cat] || { actual: issue, expected: 'This should work without error.' });
+        const ae = cat === 'UI' ? aeBase : { ...aeBase, actual: `${aeBase.actual} Specifically: ${issue}` };
 
         children.push(new Paragraph({ spacing: { before: 250 }, text: '' }));
         children.push(banner(`🐞  Issue ${idx + 1} — ${CATEGORY_OF[cat] || 'Other'} / ${cat}`, 'DCE6F5', BRAND));
