@@ -14,27 +14,47 @@
     --muted: #8f97ab; --accent: #7c8cff; --accent-dim: #5a63d8; --accent2: #27d583; --danger: #f0556b;
   }
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   body {
     margin: 0; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-    background: var(--bg);
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(640px 320px at 15% 0%, rgba(124,140,255,.10), transparent 70%),
+      radial-gradient(520px 300px at 85% 10%, rgba(39,213,131,.07), transparent 70%),
+      linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+    background-size: auto, auto, 34px 34px, 34px 34px;
     color: var(--text); min-height: 100vh;
   }
   header {
-    padding: 30px 32px 16px; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; gap: 14px;
+    padding: 34px 32px 24px;
+    display: flex; align-items: center; gap: 16px;
   }
-  header img { width: 38px; height: 38px; border-radius: 9px; flex-shrink: 0; }
-  header h1 { margin: 0 0 3px; font-size: 21px; letter-spacing: -.2px; }
+  header .logo-box {
+    width: 46px; height: 46px; border-radius: 12px; flex-shrink: 0;
+    background: var(--panel); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+  }
+  header .logo-box img { width: 28px; height: 28px; }
+  header h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.3px; }
   header p { margin: 0; color: var(--muted); font-size: 13.5px; }
-  .wrap { max-width: 900px; margin: 0 auto; padding: 26px 20px 20px; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 4px 20px 20px; }
   .card {
     background: var(--panel);
-    border: 1px solid var(--border); border-radius: 10px;
-    padding: 20px 22px; margin-bottom: 18px;
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 22px 24px; margin-bottom: 18px;
+    box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 10px 30px -18px rgba(0,0,0,.6);
   }
   .card h2 {
-    margin-top: 0; font-size: 13px; color: var(--muted); font-weight: 700;
+    margin: 0 0 18px; font-size: 13px; color: var(--muted); font-weight: 700;
     letter-spacing: 1px; text-transform: uppercase;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .step-num {
+    width: 22px; height: 22px; border-radius: 50%; background: #20242f;
+    border: 1px solid var(--border); color: var(--accent);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 700; flex-shrink: 0;
   }
   label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; font-weight: 500; }
   input[type=text], input[type=password], input[type=url], textarea {
@@ -51,14 +71,17 @@
   .row > div { flex: 1; }
   .btns { display: flex; gap: 12px; margin-top: 18px; flex-wrap: wrap; }
   button {
-    cursor: pointer; border: none; border-radius: 9px; padding: 12px 20px;
+    cursor: pointer; border: none; border-radius: 10px; padding: 13px 22px;
     font-size: 14px; font-weight: 600; font-family: inherit;
-    transition: transform .08s ease, filter .15s ease;
+    display: inline-flex; align-items: center; gap: 9px;
+    transition: transform .08s ease, filter .15s ease, box-shadow .15s ease;
   }
   button:active { transform: scale(0.97); }
-  button:hover:not(:disabled) { filter: brightness(1.08); }
+  button:hover:not(:disabled) { filter: brightness(1.1); }
   .btn-primary { background: var(--accent); color: white; }
+  .btn-primary:hover:not(:disabled) { box-shadow: 0 6px 18px -6px rgba(124,140,255,.55); }
   .btn-secondary { background: #20242f; color: var(--text); border: 1px solid var(--border); }
+  .btn-secondary:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .hint { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
   #progressWrap { display: none; }
@@ -85,7 +108,7 @@
 </head>
 <body>
 <header>
-  <img src="favicon.svg" alt="logo" />
+  <div class="logo-box"><img src="favicon.svg" alt="logo" /></div>
   <div>
     <h1>Website Testing Tool</h1>
     <p>URL daalo, login do (optional), aur test chalao — UI, network aur console issues ki DOCX report milegi.</p>
@@ -94,7 +117,7 @@
 <div class="wrap">
 
   <div class="card">
-    <h2>1. Website Details</h2>
+    <h2><span class="step-num">1</span>Website Details</h2>
     <label>Website URL</label>
     <input type="url" id="url" placeholder="https://app.schoolhack.ai/auth/login" />
 
@@ -112,17 +135,17 @@
   </div>
 
   <div class="card">
-    <h2>2. Kya Test Karna Hai?</h2>
+    <h2><span class="step-num">2</span>Kya Test Karna Hai?</h2>
     <label>Custom instructions <span class="hint">(optional — khaali chhodo toh poora site scan hoga)</span></label>
     <textarea id="instructions" placeholder="Jaise: 'sirf login aur payment page test karo' ya 'dashboard aur settings check karo'"></textarea>
     <div class="btns">
-      <button class="btn-primary" id="fullScanBtn">🚀 Full Auto Scan</button>
-      <button class="btn-secondary" id="customScanBtn">🎯 Run Custom Test (instructions use karke)</button>
+      <button class="btn-primary" id="fullScanBtn"><span>🚀</span> Full Auto Scan</button>
+      <button class="btn-secondary" id="customScanBtn"><span>🎯</span> Run Custom Test (instructions use karke)</button>
     </div>
   </div>
 
   <div class="card" id="progressWrap">
-    <h2>3. Testing Progress <span class="badge" id="progressBadge"></span></h2>
+    <h2><span class="step-num">3</span>Testing Progress <span class="badge" id="progressBadge"></span></h2>
     <div class="bar-bg"><div class="bar-fill" id="barFill"></div></div>
     <div id="logBox"></div>
   </div>
