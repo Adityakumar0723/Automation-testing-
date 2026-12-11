@@ -125,7 +125,11 @@ function attachListeners(page) {
   const consoleHandler = (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300)); };
   const pageErrorHandler = (err) => pageErrors.push(err.message.slice(0, 300));
   const responseHandler = (res) => { const s = res.status(); if (s >= 400) networkIssues.push(`HTTP ${s} — ${res.url().slice(0, 150)}`); };
-  const reqFailedHandler = (req) => { const f = req.failure(); if (f) networkIssues.push(`Failed request — ${req.url().slice(0, 150)} (${f.errorText})`); };
+  const reqFailedHandler = (req) => {
+    const f = req.failure();
+    if (!f || f.errorText === 'net::ERR_ABORTED') return; // caused by navigating away mid-request, not a real site bug
+    networkIssues.push(`Failed request — ${req.url().slice(0, 150)} (${f.errorText})`);
+  };
   page.on('console', consoleHandler);
   page.on('pageerror', pageErrorHandler);
   page.on('response', responseHandler);
@@ -147,7 +151,14 @@ async function captureUiState(page, job, screenshotPath, label) {
   try { title = await page.title().catch(() => ''); } catch {}
   try {
     const brokenImages = await page.evaluate(() => Array.from(document.images)
-      .filter(img => img.naturalWidth === 0 && img.src).map(img => img.src).slice(0, 10));
+      .filter(img => {
+        if (img.naturalWidth !== 0 || !img.src) return false;
+        const rect = img.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return false; // hidden / not actually shown to the user
+        const style = getComputedStyle(img);
+        return style.visibility !== 'hidden' && style.display !== 'none';
+      })
+      .map(img => img.src).slice(0, 10));
     brokenImages.forEach(src => uiIssues.push(`Broken image: ${src.slice(0, 150)}`));
 
     const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 15);
@@ -255,6 +266,22 @@ async function collectIssuesForClick(page, baseUrl, candidate, job, screenshotPa
   };
 }
 
+function humanizeSlug(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    const segments = u.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1];
+    if (!last) return 'Home';
+    const spaced = last
+      .replace(/[-_]+/g, ' ')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .trim();
+    return spaced.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || 'Home';
+  } catch {
+    return 'Page';
+  }
+}
+
 function matchesInstructions(url, text, instructions) {
   if (!instructions || !instructions.trim()) return true;
   const words = instructions
@@ -352,9 +379,11 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
       if (c.type === 'click') {
         log(job, `Clicking "${c.text}" (${i + 1}/${candidates.length})`);
         result = await collectIssuesForClick(page, baseUrl, c, job, shotPath);
+        result.sectionLabel = c.text;
       } else {
         log(job, `Testing page ${i + 1}/${candidates.length}: ${c.url}`);
         result = await collectIssuesForPage(page, c.url, job, shotPath);
+        result.sectionLabel = humanizeSlug(c.url);
       }
       results.push(result);
     }
@@ -373,6 +402,10 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
     job.error = e.message;
     if (browser) await browser.close().catch(() => {});
   }
+}
+
+function labelOf(r) {
+  return r.sectionLabel || r.title || r.url || '(no title)';
 }
 
 const CATEGORY_OF = { UI: 'Frontend', Console: 'Frontend', 'Page Error': 'Frontend', Network: 'Backend' };
@@ -415,7 +448,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
       const statusText = issueCount === 0 ? '✅ Working' : `❌ ${issueCount} issue(s)`;
       return new TableRow({ children: [
         cell(String(i + 1), false),
-        cell((r.title || r.url || '').slice(0, 70), false),
+        cell(labelOf(r).slice(0, 70), false),
         cell(statusText, false),
       ]});
     }),
@@ -451,7 +484,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
         children.push(new Paragraph({
           bullet: { level: 0 },
           children: [
-            new TextRun({ text: `[${i + 1}. ${r.title || r.url}] `, bold: true }),
+            new TextRun({ text: `[${i + 1}. ${labelOf(r)}] `, bold: true }),
             new TextRun({ text: `(${cat}) `, italics: true }),
             new TextRun({ text: issue }),
           ]
@@ -469,7 +502,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
     children.push(new Paragraph({
-      text: `${i + 1}. ${r.title || '(no title)'}`,
+      text: `${i + 1}. ${labelOf(r)}`,
       heading: HeadingLevel.HEADING_2,
       pageBreakBefore: i > 0,
       spacing: { before: 200 },
