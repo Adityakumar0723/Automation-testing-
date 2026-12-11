@@ -590,15 +590,15 @@ function uiActualExpected(issue) {
 
 const ACTUAL_EXPECTED = {
   Network: {
-    actual: 'A request this page makes in the background fails or returns an error response (see the Network tab detail below), visible in the browser\'s DevTools.',
+    actual: 'While this section was being tested, a background request that this page makes failed or returned an error response. This was captured automatically by monitoring the page\'s Network activity (the same data shown in the browser\'s DevTools Network tab) — the exact failing request is shown in the detail box below.',
     expected: 'The request should complete successfully (HTTP 200) so the content or feature that depends on it works normally.',
   },
   Console: {
-    actual: 'The browser logs this error in the JavaScript console while the page is running.',
+    actual: 'While this section was being tested, the browser logged this error in its JavaScript console. This was captured automatically (the same data shown in DevTools\' Console tab) — the exact error text is shown in the detail box below.',
     expected: 'The page should run with no errors in the console during normal use.',
   },
   'Page Error': {
-    actual: 'An uncaught JavaScript exception occurs and can stop part of the page from working.',
+    actual: 'While this section was being tested, an uncaught JavaScript exception occurred that can stop part of the page from working. This was captured automatically from the browser\'s console/error stream — the exact error text is shown in the detail box below.',
     expected: 'The page should run without uncaught exceptions, so every feature keeps working.',
   },
 };
