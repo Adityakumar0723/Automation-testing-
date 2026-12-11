@@ -308,14 +308,16 @@ async function buildDocxReport(jobId, targetUrl, results) {
 
     if (fs.existsSync(r.screenshotPath)) {
       try {
-        const dims = sizeOf(r.screenshotPath);
+        const imgBuffer = fs.readFileSync(r.screenshotPath);
+        const imgData = new Uint8Array(imgBuffer.buffer, imgBuffer.byteOffset, imgBuffer.byteLength);
+        const dims = sizeOf(imgData);
         const maxW = 560;
         const ratio = dims.height / dims.width;
         const w = maxW;
         const h = Math.round(maxW * ratio) > 750 ? 750 : Math.round(maxW * ratio);
         children.push(new Paragraph({
           children: [new ImageRun({
-            data: fs.readFileSync(r.screenshotPath),
+            data: imgData,
             transformation: { width: w, height: h },
             type: 'png',
           })]
