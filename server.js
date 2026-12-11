@@ -39,6 +39,10 @@ function normalizeUrl(href, base) {
 
 const SKIP_EXT = /\.(png|jpe?g|svg|gif|pdf|zip|mp4|webp|ico|css|js|woff2?|ttf)(\?|$)/i;
 
+const AUTH_FAILURE_RE = /user not found|invalid (email|password|credentials)|incorrect (email|password)|wrong password|login failed|authentication failed|invalid login|account (not found|does not exist)|unauthori[sz]ed/i;
+const DESTRUCTIVE_RE = /\b(delete|remove|logout|log ?out|sign ?out|deactivate|cancel subscription|unsubscribe|pay now|confirm payment|place order|archive|terminate)\b/i;
+const NAV_SELECTOR = 'nav a[href], nav button, aside a[href], aside button, [role="navigation"] a[href], [role="navigation"] button, header a[href], header button, [class*="sidebar" i] a[href], [class*="sidebar" i] button, [class*="menu" i] a[href], [class*="menu" i] button, a[href]';
+
 async function attemptLogin(page, email, password, job) {
   log(job, 'Attempting login...');
   const emailSelectors = [
@@ -73,7 +77,7 @@ async function attemptLogin(page, email, password, job) {
 
   if (!emailField || !passField) {
     log(job, 'Login fields not found automatically — skipping login, continuing as guest.');
-    return false;
+    return { attempted: false, success: false, message: 'Login form fields not found on the page.' };
   }
 
   try {
@@ -92,71 +96,64 @@ async function attemptLogin(page, email, password, job) {
       }
     }
     if (!clicked) await passField.press('Enter');
-    await page.waitForTimeout(2000);
-    log(job, 'Login submitted.');
-    return true;
+    await page.waitForTimeout(2500);
+
+    const stillHasPassword = await page.locator('input[type="password"]').first().count().catch(() => 0) > 0;
+    const bodyText = await page.evaluate(() => document.body ? document.body.innerText : '').catch(() => '');
+    const failureMatch = bodyText.match(AUTH_FAILURE_RE);
+
+    if (failureMatch) {
+      log(job, `Login failed: site reported "${failureMatch[0]}"`);
+      return { attempted: true, success: false, message: `Site reported: "${failureMatch[0]}"` };
+    }
+    if (stillHasPassword) {
+      log(job, 'Login likely failed — still on a page with a password field after submitting.');
+      return { attempted: true, success: false, message: 'Still on login form after submitting — no error message detected, but login did not proceed.' };
+    }
+    log(job, 'Login appears successful.');
+    return { attempted: true, success: true, message: 'Login succeeded.' };
   } catch (e) {
     log(job, `Login attempt failed: ${e.message}`);
-    return false;
+    return { attempted: true, success: false, message: `Error while logging in: ${e.message}` };
   }
 }
 
-async function collectIssuesForPage(page, pageUrl, job, screenshotPath) {
+function attachListeners(page) {
   const consoleErrors = [];
   const networkIssues = [];
   const pageErrors = [];
-
-  const consoleHandler = (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300));
-  };
+  const consoleHandler = (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300)); };
   const pageErrorHandler = (err) => pageErrors.push(err.message.slice(0, 300));
-  const responseHandler = (res) => {
-    const status = res.status();
-    if (status >= 400) {
-      networkIssues.push(`HTTP ${status} — ${res.url().slice(0, 150)}`);
-    }
-  };
-  const reqFailedHandler = (req) => {
-    const failure = req.failure();
-    if (failure) networkIssues.push(`Failed request — ${req.url().slice(0, 150)} (${failure.errorText})`);
-  };
-
+  const responseHandler = (res) => { const s = res.status(); if (s >= 400) networkIssues.push(`HTTP ${s} — ${res.url().slice(0, 150)}`); };
+  const reqFailedHandler = (req) => { const f = req.failure(); if (f) networkIssues.push(`Failed request — ${req.url().slice(0, 150)} (${f.errorText})`); };
   page.on('console', consoleHandler);
   page.on('pageerror', pageErrorHandler);
   page.on('response', responseHandler);
   page.on('requestfailed', reqFailedHandler);
+  return {
+    consoleErrors, networkIssues, pageErrors,
+    detach() {
+      page.off('console', consoleHandler);
+      page.off('pageerror', pageErrorHandler);
+      page.off('response', responseHandler);
+      page.off('requestfailed', reqFailedHandler);
+    }
+  };
+}
 
-  let title = '';
-  let loadError = null;
-  try {
-    await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
-    await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
-    title = await page.title().catch(() => '');
-  } catch (e) {
-    loadError = e.message;
-  }
-
+async function captureUiState(page, job, screenshotPath, label) {
   const uiIssues = [];
+  let title = '';
+  try { title = await page.title().catch(() => ''); } catch {}
   try {
-    const brokenImages = await page.evaluate(() => {
-      return Array.from(document.images)
-        .filter(img => img.naturalWidth === 0 && img.src)
-        .map(img => img.src)
-        .slice(0, 10);
-    });
+    const brokenImages = await page.evaluate(() => Array.from(document.images)
+      .filter(img => img.naturalWidth === 0 && img.src).map(img => img.src).slice(0, 10));
     brokenImages.forEach(src => uiIssues.push(`Broken image: ${src.slice(0, 150)}`));
 
-    const hasOverflow = await page.evaluate(() => {
-      return document.documentElement.scrollWidth > window.innerWidth + 15;
-    });
+    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 15);
     if (hasOverflow) uiIssues.push('Horizontal scroll / layout overflow detected (possible responsive issue).');
 
     if (!title || title.trim() === '') uiIssues.push('Page has no <title> set.');
-
-    const bodyText = await page.evaluate(() => document.body ? document.body.innerText.slice(0, 2000) : '');
-    if (/404|not found|page doesn.?t exist/i.test(bodyText) && !/404/i.test(pageUrl)) {
-      uiIssues.push('Page content suggests a "Not Found" / broken page.');
-    }
   } catch (e) {
     uiIssues.push(`UI check error: ${e.message}`);
   }
@@ -164,23 +161,96 @@ async function collectIssuesForPage(page, pageUrl, job, screenshotPath) {
   try {
     await page.screenshot({ path: screenshotPath, fullPage: true, timeout: 15000 });
   } catch (e) {
-    log(job, `Screenshot failed for ${pageUrl}: ${e.message}`);
+    log(job, `Screenshot failed for ${label}: ${e.message}`);
   }
 
-  page.off('console', consoleHandler);
-  page.off('pageerror', pageErrorHandler);
-  page.off('response', responseHandler);
-  page.off('requestfailed', reqFailedHandler);
+  return { title, uiIssues };
+}
 
+async function discoverClickTargets(page) {
+  const raw = await page.evaluate((sel) => {
+    const nodes = Array.from(document.querySelectorAll(sel));
+    const seen = new Set();
+    const out = [];
+    nodes.forEach((el, idx) => {
+      const text = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+      if (!text) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const style = getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') return;
+      const key = el.tagName + '|' + text;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ index: idx, text });
+    });
+    return out;
+  }, NAV_SELECTOR).catch(() => []);
+  return raw.filter(c => !DESTRUCTIVE_RE.test(c.text));
+}
+
+async function collectIssuesForPage(page, pageUrl, job, screenshotPath) {
+  const listeners = attachListeners(page);
+  let loadError = null;
+  try {
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  } catch (e) {
+    loadError = e.message;
+  }
+
+  const { title, uiIssues } = await captureUiState(page, job, screenshotPath, pageUrl);
+
+  try {
+    const bodyText = await page.evaluate(() => document.body ? document.body.innerText.slice(0, 2000) : '');
+    if (/404|not found|page doesn.?t exist/i.test(bodyText) && !/404/i.test(pageUrl)) {
+      uiIssues.push('Page content suggests a "Not Found" / broken page.');
+    }
+  } catch {}
+
+  listeners.detach();
   if (loadError) uiIssues.unshift(`Failed to load page: ${loadError}`);
 
   return {
     url: pageUrl,
     title,
     screenshotPath,
-    consoleErrors: [...new Set(consoleErrors)].slice(0, 15),
-    pageErrors: [...new Set(pageErrors)].slice(0, 15),
-    networkIssues: [...new Set(networkIssues)].slice(0, 20),
+    consoleErrors: [...new Set(listeners.consoleErrors)].slice(0, 15),
+    pageErrors: [...new Set(listeners.pageErrors)].slice(0, 15),
+    networkIssues: [...new Set(listeners.networkIssues)].slice(0, 20),
+    uiIssues,
+  };
+}
+
+async function collectIssuesForClick(page, baseUrl, candidate, job, screenshotPath) {
+  const listeners = attachListeners(page);
+  let loadError = null;
+  try {
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+    const locator = page.locator(NAV_SELECTOR).nth(candidate.index);
+    await Promise.all([
+      page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}),
+      locator.click({ timeout: 6000 })
+    ]);
+    await page.waitForTimeout(600);
+  } catch (e) {
+    loadError = `Clicking "${candidate.text}" failed: ${e.message}`;
+  }
+
+  const clickedUrl = page.url();
+  const { title, uiIssues } = await captureUiState(page, job, screenshotPath, `click:${candidate.text}`);
+
+  listeners.detach();
+  if (loadError) uiIssues.unshift(loadError);
+
+  return {
+    url: clickedUrl,
+    title: title || `(clicked: ${candidate.text})`,
+    screenshotPath,
+    consoleErrors: [...new Set(listeners.consoleErrors)].slice(0, 15),
+    pageErrors: [...new Set(listeners.pageErrors)].slice(0, 15),
+    networkIssues: [...new Set(listeners.networkIssues)].slice(0, 20),
     uiIssues,
   };
 }
@@ -202,6 +272,9 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
   fs.mkdirSync(screenshotsDir, { recursive: true });
 
   let browser;
+  let shotCounter = 0;
+  const nextShotPath = () => path.join(screenshotsDir, `shot_${++shotCounter}.png`);
+
   try {
     log(job, `Launching browser...`);
     browser = await chromium.launch({ headless: true });
@@ -210,50 +283,79 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
 
     log(job, `Opening ${targetUrl}`);
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+
+    const results = [];
+    let loginResult = null;
+    let baseUrl = targetUrl;
 
     if (email && password) {
-      await attemptLogin(page, email, password, job);
+      loginResult = await attemptLogin(page, email, password, job);
+      const shotPath = nextShotPath();
+      const { title, uiIssues } = await captureUiState(page, job, shotPath, 'login attempt');
+      const loginIssues = [];
+      if (!loginResult.success) loginIssues.push(`Login did not succeed: ${loginResult.message}`);
+      results.push({
+        url: page.url(),
+        title: `🔐 Login Attempt — ${loginResult.success ? 'Succeeded' : 'FAILED'}`,
+        screenshotPath: shotPath,
+        consoleErrors: [], pageErrors: [], networkIssues: [],
+        uiIssues: [...loginIssues, ...uiIssues],
+      });
+      if (loginResult.success) baseUrl = page.url();
     }
 
-    log(job, 'Discovering pages to test...');
+    log(job, 'Discovering pages and clickable sections to test...');
     const origin = new URL(targetUrl).origin;
+
     const linkData = await page.evaluate(() => {
       return Array.from(document.querySelectorAll('a[href]')).map(a => ({
         href: a.getAttribute('href'),
         text: (a.innerText || '').trim()
       }));
     });
-
     const candidateMap = new Map();
-    candidateMap.set(normalizeUrl(page.url(), origin) || targetUrl, { url: page.url(), text: 'Landing / Home' });
-
     for (const { href, text } of linkData) {
       if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) continue;
       const abs = normalizeUrl(href, origin);
       if (!abs) continue;
       if (!abs.startsWith(origin)) continue;
       if (SKIP_EXT.test(abs)) continue;
-      if (!candidateMap.has(abs)) candidateMap.set(abs, { url: abs, text });
+      if (abs === normalizeUrl(baseUrl, origin)) continue;
+      if (!candidateMap.has(abs)) candidateMap.set(abs, { type: 'link', url: abs, text: text || abs });
+    }
+    let linkCandidates = Array.from(candidateMap.values());
+
+    let clickCandidates = [];
+    if (!email || !password || loginResult?.success) {
+      const targets = await discoverClickTargets(page);
+      clickCandidates = targets.slice(0, 12).map(t => ({ type: 'click', text: t.text, index: t.index }));
     }
 
-    let candidates = Array.from(candidateMap.values());
+    let candidates = [...linkCandidates, ...clickCandidates];
     if (mode === 'custom' && instructions && instructions.trim()) {
-      const filtered = candidates.filter(c => matchesInstructions(c.url, c.text, instructions));
+      const filtered = candidates.filter(c => matchesInstructions(c.url || '', c.text, instructions));
       candidates = filtered.length ? filtered : candidates;
-      log(job, `Custom instructions matched ${filtered.length} page(s).`);
+      log(job, `Custom instructions matched ${filtered.length} section(s).`);
     }
 
     candidates = candidates.slice(0, maxPages || 15);
-    job.progress = { current: 0, total: candidates.length };
-    log(job, `Will test ${candidates.length} page(s).`);
+    const baseDone = results.length;
+    job.progress = { current: baseDone, total: candidates.length + baseDone };
+    log(job, `Will test ${candidates.length} more section(s), on top of the login check.`);
 
-    const results = [];
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i];
-      job.progress.current = i + 1;
-      log(job, `Testing page ${i + 1}/${candidates.length}: ${c.url}`);
-      const shotPath = path.join(screenshotsDir, `shot_${i + 1}.png`);
-      const result = await collectIssuesForPage(page, c.url, job, shotPath);
+      job.progress.current = baseDone + i + 1;
+      const shotPath = nextShotPath();
+      let result;
+      if (c.type === 'click') {
+        log(job, `Clicking "${c.text}" (${i + 1}/${candidates.length})`);
+        result = await collectIssuesForClick(page, baseUrl, c, job, shotPath);
+      } else {
+        log(job, `Testing page ${i + 1}/${candidates.length}: ${c.url}`);
+        result = await collectIssuesForPage(page, c.url, job, shotPath);
+      }
       results.push(result);
     }
 
@@ -292,12 +394,28 @@ async function buildDocxReport(jobId, targetUrl, results) {
     ]}),
   ];
 
+  const overviewRows = [
+    new TableRow({ children: [cell('#', true), cell('Section', true), cell('Status', true)] }),
+    ...results.map((r, i) => {
+      const issueCount = r.consoleErrors.length + r.pageErrors.length + r.networkIssues.length + r.uiIssues.length;
+      const statusText = issueCount === 0 ? '✅ Working' : `❌ ${issueCount} issue(s)`;
+      return new TableRow({ children: [
+        cell(String(i + 1), false),
+        cell((r.title || r.url || '').slice(0, 70), false),
+        cell(statusText, false),
+      ]});
+    }),
+  ];
+
   const children = [
     new Paragraph({ text: 'Website Testing Report', heading: HeadingLevel.TITLE }),
     new Paragraph({ text: '' }),
     new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: summaryRows }),
     new Paragraph({ text: '' }),
-    new Paragraph({ text: 'Page-by-Page Findings', heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ text: 'Summary — What Works, What Doesn\'t', heading: HeadingLevel.HEADING_1 }),
+    new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: overviewRows }),
+    new Paragraph({ text: '' }),
+    new Paragraph({ text: 'Section-by-Section Findings', heading: HeadingLevel.HEADING_1 }),
   ];
 
   for (let i = 0; i < results.length; i++) {
