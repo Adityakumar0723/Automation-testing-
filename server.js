@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const os = require('os');
 const { chromium } = require('playwright');
 const { imageSize: sizeOf } = require('image-size');
 const {
@@ -343,13 +344,47 @@ async function captureUiState(page, job, screenshotPath, label) {
     uiIssues.push(`UI check error: ${e.message}`);
   }
 
+  const perf = await page.evaluate(() => {
+    try {
+      const nav = performance.getEntriesByType('navigation')[0];
+      const paints = performance.getEntriesByType('paint');
+      const fcp = paints.find(p => p.name === 'first-contentful-paint');
+      return {
+        ttfb: nav ? Math.round(nav.responseStart) : null,
+        domContentLoaded: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
+        loadTime: nav ? Math.round(nav.loadEventEnd) : null,
+        fcp: fcp ? Math.round(fcp.startTime) : null,
+      };
+    } catch { return {}; }
+  }).catch(() => ({}));
+
   try {
     await page.screenshot({ path: screenshotPath, fullPage: true, timeout: 15000 });
   } catch (e) {
     log(job, `Screenshot failed for ${label}: ${e.message}`);
   }
 
-  return { title, uiIssues };
+  return { title, uiIssues, perf };
+}
+
+function perfRating(ms, good, okay) {
+  if (ms === null || ms === undefined) return 'Unknown';
+  if (ms <= good) return 'Good';
+  if (ms <= okay) return 'Needs Improvement';
+  return 'Poor';
+}
+
+function perfScore(perf) {
+  if (!perf) return null;
+  const ratings = [
+    perfRating(perf.fcp, 1800, 3000),
+    perfRating(perf.loadTime, 2500, 4500),
+    perfRating(perf.ttfb, 800, 1800),
+  ].filter(r => r !== 'Unknown');
+  if (ratings.length === 0) return null;
+  const points = { Good: 100, 'Needs Improvement': 65, Poor: 35 };
+  const avg = Math.round(ratings.reduce((s, r) => s + points[r], 0) / ratings.length);
+  return avg;
 }
 
 async function discoverClickTargets(page) {
@@ -374,6 +409,73 @@ async function discoverClickTargets(page) {
   return raw.filter(c => !DESTRUCTIVE_RE.test(c.text));
 }
 
+async function runFeatureProbe(page, label, job) {
+  const findings = [];
+  const lower = (label || '').toLowerCase();
+  try {
+    if (/ask|chat/.test(lower)) {
+      const input = page.locator('textarea, input[type="text"]').last();
+      if (await input.count() > 0 && await input.isVisible().catch(() => false)) {
+        const beforeLen = await page.evaluate(() => document.body.innerText.length).catch(() => 0);
+        await input.fill('Automated QA test message — please ignore').catch(() => {});
+        const sendBtn = page.locator('button:has-text("Send"), button[aria-label*="send" i]').last();
+        if (await sendBtn.count() > 0) {
+          await sendBtn.click({ timeout: 5000 }).catch(() => {});
+        } else {
+          await input.press('Enter').catch(() => {});
+        }
+        log(job, 'Feature test: sent a test chat message, waiting for a reply...');
+        // AI replies can genuinely take a while to generate — wait generously, and
+        // check a couple of times instead of giving up after one fixed delay.
+        let grew = false;
+        for (let attempt = 0; attempt < 3 && !grew; attempt++) {
+          await page.waitForTimeout(5000);
+          const lenNow = await page.evaluate(() => document.body.innerText.length).catch(() => 0);
+          if (lenNow > beforeLen + 5) grew = true;
+        }
+        if (!grew) {
+          findings.push('Functional test: Sent a test message in the chat/Ask box, then waited up to ~15s, but the main chat window still shows the same amount of content as before (no new message bubble or reply visibly added) — the sent message/reply may not be displaying correctly in the chat window, even if it was received by the server.');
+        }
+      }
+    } else if (/knowledge|podcast/.test(lower)) {
+      let fileInput = page.locator('input[type="file"]').first();
+      if (await fileInput.count() === 0) {
+        const uploadBtn = page.locator('button:has-text("Upload"), button:has-text("Add"), [class*="upload" i]').first();
+        if (await uploadBtn.count() > 0) {
+          await uploadBtn.click({ timeout: 4000 }).catch(() => {});
+          await page.waitForTimeout(800);
+          fileInput = page.locator('input[type="file"]').first();
+        }
+      }
+      if (await fileInput.count() > 0) {
+        const testFilePath = path.join(os.tmpdir(), 'qa-test-upload.txt');
+        fs.writeFileSync(testFilePath, 'QA automated test file - safe to ignore/delete.');
+        log(job, 'Feature test: trying file upload control...');
+        await fileInput.setInputFiles(testFilePath).catch(() => {});
+        await page.waitForTimeout(2500);
+        const bodyText = await page.evaluate(() => document.body.innerText).catch(() => '');
+        if (/\b(error|failed|not supported|invalid file|unsupported)\b/i.test(bodyText)) {
+          findings.push('Functional test: Selecting a test file for upload triggered an error message on the page.');
+        }
+      }
+    } else if (/game|quiz/.test(lower)) {
+      const createBtn = page.locator('button:has-text("Create"), button:has-text("New")').first();
+      if (await createBtn.count() > 0) {
+        log(job, 'Feature test: trying the Create button...');
+        await createBtn.click({ timeout: 4000 }).catch(() => {});
+        await page.waitForTimeout(1200);
+        const modalVisible = await page.locator('[role="dialog"], [class*="modal" i]').first().isVisible().catch(() => false);
+        if (!modalVisible) {
+          findings.push('Functional test: Clicked the "Create"/"New" button but no creation form or dialog appeared to open.');
+        }
+      }
+    }
+  } catch (e) {
+    findings.push(`Functional test error: ${e.message}`);
+  }
+  return findings;
+}
+
 async function collectIssuesForPage(page, pageUrl, job, screenshotPath) {
   const listeners = attachListeners(page);
   let loadError = null;
@@ -384,7 +486,7 @@ async function collectIssuesForPage(page, pageUrl, job, screenshotPath) {
     loadError = e.message;
   }
 
-  const { title, uiIssues } = await captureUiState(page, job, screenshotPath, pageUrl);
+  const { title, uiIssues, perf } = await captureUiState(page, job, screenshotPath, pageUrl);
 
   try {
     const bodyText = await page.evaluate(() => document.body ? document.body.innerText.slice(0, 2000) : '');
@@ -392,6 +494,9 @@ async function collectIssuesForPage(page, pageUrl, job, screenshotPath) {
       uiIssues.push('Page content suggests a "Not Found" / broken page.');
     }
   } catch {}
+
+  const probeFindings = await runFeatureProbe(page, humanizeSlug(pageUrl), job);
+  uiIssues.push(...probeFindings);
 
   listeners.detach();
   if (loadError) uiIssues.unshift(`Failed to load page: ${loadError}`);
@@ -404,6 +509,7 @@ async function collectIssuesForPage(page, pageUrl, job, screenshotPath) {
     pageErrors: [...new Set(listeners.pageErrors)].slice(0, 15),
     networkIssues: [...new Set(listeners.networkIssues)].slice(0, 20),
     uiIssues,
+    perf,
   };
 }
 
@@ -424,7 +530,10 @@ async function collectIssuesForClick(page, baseUrl, candidate, job, screenshotPa
   }
 
   const clickedUrl = page.url();
-  const { title, uiIssues } = await captureUiState(page, job, screenshotPath, `click:${candidate.text}`);
+  const { title, uiIssues, perf } = await captureUiState(page, job, screenshotPath, `click:${candidate.text}`);
+
+  const probeFindings = await runFeatureProbe(page, candidate.text, job);
+  uiIssues.push(...probeFindings);
 
   listeners.detach();
   if (loadError) uiIssues.unshift(loadError);
@@ -437,6 +546,7 @@ async function collectIssuesForClick(page, baseUrl, candidate, job, screenshotPa
     pageErrors: [...new Set(listeners.pageErrors)].slice(0, 15),
     networkIssues: [...new Set(listeners.networkIssues)].slice(0, 20),
     uiIssues,
+    perf,
   };
 }
 
@@ -493,7 +603,7 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
     if (email && password) {
       loginResult = await attemptLogin(page, email, password, job);
       const shotPath = nextShotPath();
-      const { title, uiIssues } = await captureUiState(page, job, shotPath, 'login attempt');
+      const { title, uiIssues, perf } = await captureUiState(page, job, shotPath, 'login attempt');
       const loginIssues = [];
       if (!loginResult.success) loginIssues.push(`Login did not succeed: ${loginResult.message}`);
       results.push({
@@ -502,6 +612,7 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
         screenshotPath: shotPath,
         consoleErrors: [], pageErrors: [], networkIssues: [],
         uiIssues: [...loginIssues, ...uiIssues],
+        perf,
       });
       if (loginResult.success) baseUrl = page.url();
     }
@@ -621,6 +732,12 @@ function uiActualExpected(issue) {
     return {
       actual: 'The page does not set a descriptive browser tab title.',
       expected: 'Each page/section should set a clear, descriptive title for accessibility, SEO, and multi-tab navigation.',
+    };
+  }
+  if (issue.startsWith('Functional test:') || issue.startsWith('Functional test error:')) {
+    return {
+      actual: issue.replace(/^Functional test( error)?: /, ''),
+      expected: 'This feature should respond/work correctly when a real user tries to use it (send a message, upload a file, or create new content).',
     };
   }
   if (issue.startsWith('Loading spinner never finishes:')) {
@@ -872,6 +989,29 @@ async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
     }));
     children.push(new Paragraph({ children: [new TextRun({ text: r.url, italics: true, color: '555555' })] }));
     children.push(new Paragraph({ text: '' }));
+
+    if (r.perf && (r.perf.loadTime != null || r.perf.fcp != null)) {
+      const score = perfScore(r.perf);
+      const scoreColor = score == null ? '555555' : score >= 90 ? ACCENT_GREEN : score >= 60 ? 'B8860B' : ACCENT_RED;
+      children.push(new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        rows: [
+          new TableRow({ children: [
+            cell('⚡ Performance Score', true),
+            cell(score != null ? `${score} / 100` : 'N/A', false),
+            cell('First Contentful Paint', true),
+            cell(r.perf.fcp != null ? `${r.perf.fcp} ms (${perfRating(r.perf.fcp, 1800, 3000)})` : 'N/A', false),
+          ]}),
+          new TableRow({ children: [
+            cell('Page Load Time', true),
+            cell(r.perf.loadTime != null ? `${r.perf.loadTime} ms (${perfRating(r.perf.loadTime, 2500, 4500)})` : 'N/A', false),
+            cell('Server Response (TTFB)', true),
+            cell(r.perf.ttfb != null ? `${r.perf.ttfb} ms (${perfRating(r.perf.ttfb, 800, 1800)})` : 'N/A', false),
+          ]}),
+        ],
+      }));
+      children.push(new Paragraph({ text: '' }));
+    }
 
     let imgData = null, imgW = 0, imgH = 0;
     if (fs.existsSync(r.screenshotPath)) {
