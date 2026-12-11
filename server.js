@@ -125,11 +125,20 @@ function attachListeners(page) {
   const pageErrors = [];
   const consoleHandler = (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 300)); };
   const pageErrorHandler = (err) => pageErrors.push(err.message.slice(0, 300));
-  const responseHandler = (res) => { const s = res.status(); if (s >= 400) networkIssues.push(`HTTP ${s} — ${res.url().slice(0, 150)}`); };
+  const responseHandler = (res) => {
+    const s = res.status();
+    if (s < 400) return;
+    let method = 'GET';
+    try { method = res.request().method(); } catch {}
+    const statusText = res.statusText ? res.statusText() : '';
+    networkIssues.push(`HTTP_STATUS|${s}|${statusText}|${method}|${res.url().slice(0, 180)}`);
+  };
   const reqFailedHandler = (req) => {
     const f = req.failure();
     if (!f || f.errorText === 'net::ERR_ABORTED') return; // caused by navigating away mid-request, not a real site bug
-    networkIssues.push(`Failed request — ${req.url().slice(0, 150)} (${f.errorText})`);
+    let method = 'GET';
+    try { method = req.method(); } catch {}
+    networkIssues.push(`REQUEST_FAILED|${f.errorText}|${method}|${req.url().slice(0, 180)}`);
   };
   page.on('console', consoleHandler);
   page.on('pageerror', pageErrorHandler);
@@ -166,6 +175,18 @@ async function captureUiState(page, job, screenshotPath, label) {
     if (hasOverflow) uiIssues.push('Horizontal scroll / layout overflow detected (possible responsive issue).');
 
     if (!title || title.trim() === '') uiIssues.push('Page has no <title> set.');
+
+    const blankCheck = await page.evaluate(() => {
+      const text = (document.body.innerText || '').trim();
+      const visibleEls = Array.from(document.body.querySelectorAll('*')).filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 20 && r.height > 20;
+      });
+      return { textLen: text.length, visibleCount: visibleEls.length };
+    }).catch(() => ({ textLen: 999, visibleCount: 999 }));
+    if (blankCheck.textLen < 15 && blankCheck.visibleCount < 5) {
+      uiIssues.push('Blank/empty section: this page shows almost no visible text or content — it may have failed to load or render.');
+    }
 
     const buttonFindings = await page.evaluate(() => {
       const results = [];
@@ -680,7 +701,10 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
     job.pages = results;
 
     log(job, 'Generating DOCX report...');
-    const reportFile = await buildDocxReport(jobId, targetUrl, results, !!includeConsole);
+    const scopeLabel = mode === 'custom' && instructions && instructions.trim()
+      ? `Custom — "${instructions.trim().slice(0, 150)}"`
+      : 'Full Auto Scan (all discovered sections)';
+    const reportFile = await buildDocxReport(jobId, targetUrl, results, !!includeConsole, scopeLabel);
     job.reportFile = reportFile;
     job.status = 'done';
     log(job, 'Done! Report ready for download.');
@@ -702,6 +726,29 @@ const ACCENT_RED = 'B00020';
 const ACCENT_GREEN = '1B6E3C';
 
 const DETAIL_LABEL = { UI: 'Visual Inspection', Network: 'Network Tab Detail', Console: 'Browser Console Detail', 'Page Error': 'Browser Console Detail' };
+
+function parseNetworkIssue(raw) {
+  if (raw.startsWith('HTTP_STATUS|')) {
+    const [, status, statusText, method, url] = raw.split('|');
+    return { kind: 'status', status, statusText, method, url };
+  }
+  if (raw.startsWith('REQUEST_FAILED|')) {
+    const [, errorText, method, url] = raw.split('|');
+    return { kind: 'failed', errorText, method, url };
+  }
+  return { kind: 'legacy', raw };
+}
+
+function formatNetworkIssue(raw) {
+  const p = parseNetworkIssue(raw);
+  if (p.kind === 'status') {
+    return `HTTP ${p.status}${p.statusText ? ' ' + p.statusText : ''} — ${p.method} ${p.url}`;
+  }
+  if (p.kind === 'failed') {
+    return `Request failed (${p.errorText}) — ${p.method} ${p.url}`;
+  }
+  return p.raw;
+}
 
 function uiActualExpected(issue) {
   if (issue.startsWith('Broken image:')) {
@@ -726,6 +773,12 @@ function uiActualExpected(issue) {
     return {
       actual: 'The page content is wider than the viewport, causing an unwanted horizontal scrollbar.',
       expected: 'The layout should fit within the viewport width with no horizontal scrolling, at common screen sizes.',
+    };
+  }
+  if (issue.startsWith('Blank/empty section:')) {
+    return {
+      actual: issue.replace('Blank/empty section: ', ''),
+      expected: 'This section should show its real content (text, cards, images, etc.) — not an empty/blank page.',
     };
   }
   if (issue.startsWith('Page has no <title>')) {
@@ -829,7 +882,17 @@ function boxedImage(imgData, w, h) {
   });
 }
 
-function detailBox(label, text) {
+function detailBox(label, content) {
+  const bodyParagraphs = Array.isArray(content)
+    ? content.map(({ k, v }) => new Paragraph({
+        spacing: { after: 40 },
+        children: [
+          new TextRun({ text: `${k}: `, bold: true, font: 'Consolas', size: 18, color: '7A1F1F' }),
+          new TextRun({ text: v, font: 'Consolas', size: 18, color: '333333' }),
+        ],
+      }))
+    : [new Paragraph({ children: [new TextRun({ text: content, font: 'Consolas', size: 18, color: '333333' })] })];
+
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: {
@@ -843,8 +906,8 @@ function detailBox(label, text) {
         shading: { type: ShadingType.CLEAR, fill: 'FCEEEE' },
         margins: { top: 100, bottom: 100, left: 150, right: 150 },
         children: [
-          new Paragraph({ children: [new TextRun({ text: `🔎 ${label}`, bold: true, color: ACCENT_RED, size: 18 })] }),
-          new Paragraph({ children: [new TextRun({ text, font: 'Consolas', size: 18, color: '333333' })] }),
+          new Paragraph({ spacing: { after: 60 }, children: [new TextRun({ text: `🔎 ${label}`, bold: true, color: ACCENT_RED, size: 18 })] }),
+          ...bodyParagraphs,
         ],
       }),
     ]})],
@@ -904,13 +967,15 @@ function issuesForPage(r, includeConsole) {
   return out;
 }
 
-async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
+async function buildDocxReport(jobId, targetUrl, results, includeConsole, scopeLabel) {
   const totalIssues = results.reduce((sum, r) => sum + issuesForPage(r, includeConsole).length, 0);
 
   const summaryRows = [
     new TableRow({ children: [cell('Website Tested', true), cell(targetUrl, false)] }),
+    new TableRow({ children: [cell('Testing Scope', true), cell(scopeLabel || 'Full Auto Scan', false)] }),
     new TableRow({ children: [cell('Sections Tested', true), cell(String(results.length), false)] }),
     new TableRow({ children: [cell('Total Issues Found', true), cell(String(totalIssues), false)] }),
+    new TableRow({ children: [cell('Console Errors Included', true), cell(includeConsole ? 'Yes' : 'No (Network + UI only)', false)] }),
     new TableRow({ children: [cell('Tested By', true), cell('QA Aditya Kumar', false)] }),
     new TableRow({ children: [cell('Date Generated', true), cell(new Date().toLocaleString(), false)] }),
   ];
@@ -942,6 +1007,11 @@ async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
     }),
     new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: summaryRows }),
     new Paragraph({ text: '' }),
+    new Paragraph({ text: 'How to Read This Report', heading: HeadingLevel.HEADING_2 }),
+    new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: 'Each issue below is sourced from either the Network tab (a real API call that failed) or a direct visual/functional check (broken button, overlap, blank page, etc.) — never generic guesses.' })] }),
+    new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: 'Every issue shows: Steps to Reproduce → Actual vs Expected Behavior → Screenshot → the exact technical detail (API endpoint, method, status code, or error) that caused it.' })] }),
+    new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: 'Frontend = UI/visual problems on the page. Backend = a server/API request that failed. See "Bugs by Category" below for a quick split.' })] }),
+    new Paragraph({ text: '' }),
     new Paragraph({ text: 'Summary — What Works, What Doesn\'t', heading: HeadingLevel.HEADING_1 }),
     new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: overviewRows }),
     new Paragraph({ text: '' }),
@@ -960,7 +1030,7 @@ async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
           children: [
             new TextRun({ text: `[${i + 1}. ${labelOf(r)}] `, bold: true }),
             new TextRun({ text: `(${cat}) `, italics: true }),
-            new TextRun({ text: issue }),
+            new TextRun({ text: cat === 'Network' ? formatNetworkIssue(issue) : issue }),
           ]
         }));
       });
@@ -1042,7 +1112,20 @@ async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
       allIssues.forEach(([cat, issue], idx) => {
         categoryTally[cat] = (categoryTally[cat] || 0) + 1;
         const aeBase = cat === 'UI' ? uiActualExpected(issue) : (ACTUAL_EXPECTED[cat] || { actual: issue, expected: 'This should work without error.' });
-        const ae = cat === 'UI' ? aeBase : { ...aeBase, actual: `${aeBase.actual} Specifically: ${issue}` };
+        let ae;
+        if (cat === 'UI') {
+          ae = aeBase;
+        } else if (cat === 'Network') {
+          const np = parseNetworkIssue(issue);
+          const sentence = np.kind === 'status'
+            ? `The ${np.method} request to this API failed with HTTP ${np.status}${np.statusText ? ' (' + np.statusText + ')' : ''}.`
+            : np.kind === 'failed'
+              ? `The ${np.method} request to this API never completed — the browser reported "${np.errorText}".`
+              : formatNetworkIssue(issue);
+          ae = { ...aeBase, actual: `${aeBase.actual} Specifically: ${sentence}` };
+        } else {
+          ae = { ...aeBase, actual: `${aeBase.actual} Specifically: ${issue}` };
+        }
 
         children.push(new Paragraph({ spacing: { before: 250 }, text: '' }));
         children.push(banner(`🐞  Issue ${idx + 1} — ${CATEGORY_OF[cat] || 'Other'} / ${cat}`, 'DCE6F5', BRAND));
@@ -1064,7 +1147,25 @@ async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
         if (imgData) children.push(boxedImage(imgData, imgW, imgH));
         children.push(new Paragraph({ text: '' }));
 
-        children.push(detailBox(DETAIL_LABEL[cat] || 'Technical Detail', issue));
+        if (cat === 'Network') {
+          const np = parseNetworkIssue(issue);
+          const fields = np.kind === 'status'
+            ? [
+                { k: 'API Endpoint', v: np.url },
+                { k: 'Request Method', v: np.method },
+                { k: 'Result', v: `HTTP ${np.status}${np.statusText ? ' ' + np.statusText : ''} (error response from server)` },
+              ]
+            : np.kind === 'failed'
+              ? [
+                  { k: 'API Endpoint', v: np.url },
+                  { k: 'Request Method', v: np.method },
+                  { k: 'Result', v: `Request never completed — ${np.errorText}` },
+                ]
+              : [{ k: 'Detail', v: formatNetworkIssue(issue) }];
+          children.push(detailBox('Network Tab Detail', fields));
+        } else {
+          children.push(detailBox(DETAIL_LABEL[cat] || 'Technical Detail', issue));
+        }
         children.push(new Paragraph({ text: '' }));
       });
     }
