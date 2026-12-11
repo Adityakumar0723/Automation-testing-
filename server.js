@@ -165,6 +165,118 @@ async function captureUiState(page, job, screenshotPath, label) {
     if (hasOverflow) uiIssues.push('Horizontal scroll / layout overflow detected (possible responsive issue).');
 
     if (!title || title.trim() === '') uiIssues.push('Page has no <title> set.');
+
+    const buttonFindings = await page.evaluate(() => {
+      const results = [];
+      const candidates = Array.from(document.querySelectorAll('button, a[role="button"], input[type="submit"], input[type="button"], [class*="btn"], [class*="button"]'));
+      const seen = new Set();
+      for (const el of candidates) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility === 'hidden' || style.display === 'none' || parseFloat(style.opacity) === 0) continue;
+        const ownText = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').trim();
+        const label = (el.getAttribute('aria-label') || ownText || el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 40) || '(icon button, no text)';
+        const key = label + '|' + Math.round(rect.top) + '|' + Math.round(rect.left);
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        if (rect.height < 20 && rect.width < 20) {
+          results.push(`Button/clickable "${label}" is very small (${Math.round(rect.width)}x${Math.round(rect.height)}px) — may be hard to tap, especially on mobile.`);
+        }
+      }
+      return results.slice(0, 10);
+    }).catch(() => []);
+    buttonFindings.forEach(f => uiIssues.push(`Button issue: ${f}`));
+
+    const overlapFindings = await page.evaluate(() => {
+      const nodes = Array.from(document.querySelectorAll('button, a, h1, h2, h3, p, span, label, input, img'))
+        .filter(el => {
+          const t = (el.innerText || '').trim();
+          const rect = el.getBoundingClientRect();
+          return rect.width > 10 && rect.height > 10 && (t.length > 0 || el.tagName === 'IMG');
+        });
+      const rects = nodes.map(el => ({ el, rect: el.getBoundingClientRect() }));
+      const out = [];
+      for (let i = 0; i < rects.length && out.length < 5; i++) {
+        for (let j = i + 1; j < rects.length && out.length < 5; j++) {
+          const a = rects[i], b = rects[j];
+          if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+          const ox = Math.max(0, Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left));
+          const oy = Math.max(0, Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top));
+          const overlapArea = ox * oy;
+          const smallerArea = Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
+          if (smallerArea > 0 && overlapArea / smallerArea > 0.4) {
+            const labelA = (a.el.innerText || a.el.tagName).trim().slice(0, 30);
+            const labelB = (b.el.innerText || b.el.tagName).trim().slice(0, 30);
+            out.push(`"${labelA}" overlaps with "${labelB}" — elements are visually colliding on this section.`);
+          }
+        }
+      }
+      return out;
+    }).catch(() => []);
+    overlapFindings.forEach(f => uiIssues.push(f));
+
+    const deadLinks = await page.evaluate(() => {
+      const out = [];
+      const anchors = Array.from(document.querySelectorAll('a'));
+      for (const a of anchors) {
+        const rect = a.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const href = a.getAttribute('href');
+        const text = (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40) || '(no label)';
+        if (href === '#' || href === '' || href === 'javascript:void(0)') {
+          if (!a.onclick && !a.getAttribute('data-action') && a.querySelectorAll('*').length === 0) {
+            out.push(`Link "${text}" has no real destination (href="${href || ''}") and no click behavior — looks like a dead link.`);
+          }
+        }
+      }
+      return out.slice(0, 8);
+    }).catch(() => []);
+    deadLinks.forEach(f => uiIssues.push(`Dead link: ${f}`));
+
+    const textFindings = await page.evaluate(() => {
+      const out = [];
+      const nodes = Array.from(document.querySelectorAll('p, span, div, h1, h2, h3, h4, label, button, a'));
+      let clippedCount = 0, tinyFontCount = 0;
+      for (const el of nodes) {
+        const text = (el.innerText || '').trim();
+        if (!text) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(el);
+        if (style.overflow === 'hidden' && el.scrollWidth > el.clientWidth + 5 && style.textOverflow !== 'ellipsis' && clippedCount < 3) {
+          out.push(`Text "${text.slice(0, 30)}..." is clipped/cut off (its content is wider than its visible box, with no ellipsis).`);
+          clippedCount++;
+        }
+        const fontSize = parseFloat(style.fontSize);
+        if (fontSize > 0 && fontSize < 10 && tinyFontCount < 3) {
+          out.push(`Text "${text.slice(0, 30)}" uses a very small font size (${fontSize}px) — may be hard to read.`);
+          tinyFontCount++;
+        }
+      }
+      return out;
+    }).catch(() => []);
+    textFindings.forEach(f => uiIssues.push(f));
+
+    const formFindings = await page.evaluate(() => {
+      const out = [];
+      const inputs = Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=file]), textarea, select'));
+      for (const inp of inputs) {
+        const rect = inp.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const style = getComputedStyle(inp);
+        if (parseFloat(style.opacity) === 0) continue;
+        const hasLabel = inp.labels && inp.labels.length > 0;
+        const hasAria = inp.getAttribute('aria-label') || inp.getAttribute('placeholder');
+        if (!hasLabel && !hasAria) {
+          const name = inp.getAttribute('name') || inp.getAttribute('type') || inp.tagName;
+          out.push(`Form field "${name}" has no associated label, placeholder, or aria-label — unclear what the user should enter.`);
+        }
+      }
+      return out.slice(0, 5);
+    }).catch(() => []);
+    formFindings.forEach(f => uiIssues.push(f));
   } catch (e) {
     uiIssues.push(`UI check error: ${e.message}`);
   }
@@ -292,7 +404,7 @@ function matchesInstructions(url, text, instructions) {
   return words.some(w => haystack.includes(w));
 }
 
-async function runScan(jobId, { targetUrl, email, password, instructions, mode, maxPages }) {
+async function runScan(jobId, { targetUrl, email, password, instructions, mode, maxPages, includeConsole }) {
   const job = jobs[jobId];
   job.status = 'running';
   const screenshotsDir = path.join(REPORTS_DIR, jobId);
@@ -395,7 +507,7 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
     job.pages = results;
 
     log(job, 'Generating DOCX report...');
-    const reportFile = await buildDocxReport(jobId, targetUrl, results);
+    const reportFile = await buildDocxReport(jobId, targetUrl, results, !!includeConsole);
     job.reportFile = reportFile;
     job.status = 'done';
     log(job, 'Done! Report ready for download.');
@@ -418,11 +530,65 @@ const ACCENT_GREEN = '1B6E3C';
 
 const DETAIL_LABEL = { UI: 'Visual Inspection', Network: 'Network Tab Detail', Console: 'Browser Console Detail', 'Page Error': 'Browser Console Detail' };
 
+function uiActualExpected(issue) {
+  if (issue.startsWith('Broken image:')) {
+    return {
+      actual: 'The image fails to load and a broken-image placeholder is shown instead of the intended picture.',
+      expected: 'The image should load and display correctly every time this part of the page is shown.',
+    };
+  }
+  if (issue.startsWith('Button issue:')) {
+    return {
+      actual: issue.replace('Button issue: ', ''),
+      expected: 'Buttons should be large enough to tap, clearly look clickable (visible background, border, or cursor change), and be easy to use on both desktop and mobile.',
+    };
+  }
+  if (issue.includes('overlaps with')) {
+    return {
+      actual: issue,
+      expected: 'Elements on the page should have enough spacing so that no two pieces of content or controls visually overlap each other.',
+    };
+  }
+  if (issue.startsWith('Horizontal scroll')) {
+    return {
+      actual: 'The page content is wider than the viewport, causing an unwanted horizontal scrollbar.',
+      expected: 'The layout should fit within the viewport width with no horizontal scrolling, at common screen sizes.',
+    };
+  }
+  if (issue.startsWith('Page has no <title>')) {
+    return {
+      actual: 'The page does not set a descriptive browser tab title.',
+      expected: 'Each page/section should set a clear, descriptive title for accessibility, SEO, and multi-tab navigation.',
+    };
+  }
+  if (issue.startsWith('Dead link:')) {
+    return {
+      actual: issue.replace('Dead link: ', ''),
+      expected: 'Every link should take the user somewhere real, or should be removed/disabled if it has no destination yet.',
+    };
+  }
+  if (issue.includes('is clipped/cut off')) {
+    return {
+      actual: issue,
+      expected: 'Text should either fit inside its container, wrap to a new line, or show "..." (ellipsis) so nothing important is hidden from the user.',
+    };
+  }
+  if (issue.includes('very small font size')) {
+    return {
+      actual: issue,
+      expected: 'Text should use a readable font size (generally 12px or larger) so users do not need to zoom in to read it.',
+    };
+  }
+  if (issue.startsWith('Form field')) {
+    return {
+      actual: issue,
+      expected: 'Every form field should have a clear label, placeholder, or aria-label so users know what information to enter.',
+    };
+  }
+  return { actual: issue, expected: 'This should display and behave correctly.' };
+}
+
 const ACTUAL_EXPECTED = {
-  UI: {
-    actual: 'The image fails to load and a broken-image placeholder is shown instead of the intended picture.',
-    expected: 'The image should load and display correctly every time this part of the page is shown.',
-  },
   Network: {
     actual: 'A request this page makes in the background fails or returns an error response (see the Network tab detail below), visible in the browser\'s DevTools.',
     expected: 'The request should complete successfully (HTTP 200) so the content or feature that depends on it works normally.',
@@ -535,18 +701,20 @@ function calloutBox(label, text, bg, border, textColor) {
   });
 }
 
-function issuesForPage(r) {
-  return [
+function issuesForPage(r, includeConsole) {
+  const out = [
     ...r.uiIssues.map(x => ['UI', x]),
     ...r.networkIssues.map(x => ['Network', x]),
-    ...r.consoleErrors.map(x => ['Console', x]),
-    ...r.pageErrors.map(x => ['Page Error', x]),
   ];
+  if (includeConsole) {
+    out.push(...r.consoleErrors.map(x => ['Console', x]));
+    out.push(...r.pageErrors.map(x => ['Page Error', x]));
+  }
+  return out;
 }
 
-async function buildDocxReport(jobId, targetUrl, results) {
-  const totalIssues = results.reduce((sum, r) =>
-    sum + r.consoleErrors.length + r.pageErrors.length + r.networkIssues.length + r.uiIssues.length, 0);
+async function buildDocxReport(jobId, targetUrl, results, includeConsole) {
+  const totalIssues = results.reduce((sum, r) => sum + issuesForPage(r, includeConsole).length, 0);
 
   const summaryRows = [
     new TableRow({ children: [cell('Website Tested', true), cell(targetUrl, false)] }),
@@ -559,7 +727,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
   const overviewRows = [
     new TableRow({ children: [cell('#', true), cell('Section', true), cell('Status', true)] }),
     ...results.map((r, i) => {
-      const issueCount = r.consoleErrors.length + r.pageErrors.length + r.networkIssues.length + r.uiIssues.length;
+      const issueCount = issuesForPage(r, includeConsole).length;
       const statusText = issueCount === 0 ? '✅ Working' : `❌ ${issueCount} issue(s)`;
       return new TableRow({ children: [
         cell(String(i + 1), false),
@@ -593,7 +761,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
     children.push(new Paragraph({ text: category, heading: HeadingLevel.HEADING_2 }));
     let found = false;
     results.forEach((r, i) => {
-      const matches = issuesForPage(r).filter(([cat]) => CATEGORY_OF[cat] === category);
+      const matches = issuesForPage(r, includeConsole).filter(([cat]) => CATEGORY_OF[cat] === category);
       matches.forEach(([cat, issue]) => {
         found = true;
         children.push(new Paragraph({
@@ -620,7 +788,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
 
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
-    const allIssues = issuesForPage(r);
+    const allIssues = issuesForPage(r, includeConsole);
 
     children.push(new Paragraph({
       text: `${i + 1}. ${labelOf(r)}`,
@@ -659,7 +827,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
 
       allIssues.forEach(([cat, issue], idx) => {
         categoryTally[cat] = (categoryTally[cat] || 0) + 1;
-        const ae = ACTUAL_EXPECTED[cat] || { actual: issue, expected: 'This should work without error.' };
+        const ae = cat === 'UI' ? uiActualExpected(issue) : (ACTUAL_EXPECTED[cat] || { actual: issue, expected: 'This should work without error.' });
 
         children.push(new Paragraph({ spacing: { before: 250 }, text: '' }));
         children.push(banner(`🐞  Issue ${idx + 1} — ${CATEGORY_OF[cat] || 'Other'} / ${cat}`, 'DCE6F5', BRAND));
@@ -700,7 +868,7 @@ async function buildDocxReport(jobId, targetUrl, results) {
   children.push(new Paragraph({ text: 'Conclusion', heading: HeadingLevel.HEADING_1 }));
   children.push(new Paragraph({ text: '' }));
   children.push(new Paragraph({ children: [new TextRun({
-    text: `Out of ${results.length} section(s) tested on ${targetUrl}, ${workingSections.length} worked as expected and ${brokenSections.length} had at least one issue, for a total of ${results.reduce((s, r) => s + issuesForPage(r).length, 0)} issue(s) found. ` +
+    text: `Out of ${results.length} section(s) tested on ${targetUrl}, ${workingSections.length} worked as expected and ${brokenSections.length} had at least one issue, for a total of ${results.reduce((s, r) => s + issuesForPage(r, includeConsole).length, 0)} issue(s) found. ` +
       (topCategory ? `The most common type of issue was "${topCategory[0]}" (${topCategory[1]} occurrence(s)). ` : '') +
       `Backend/network issues indicate problems on the server or with third-party resources, while frontend/UI/console issues point to problems in the page's own code. It is recommended to fix the issues flagged above, starting with any that repeat across many sections, since those affect the most users.`
   })] }));
@@ -729,7 +897,7 @@ function cell(text, shaded) {
 }
 
 app.post('/api/scan', (req, res) => {
-  const { url: targetUrl, email, password, instructions, mode } = req.body;
+  const { url: targetUrl, email, password, instructions, mode, includeConsole } = req.body;
   if (!targetUrl) return res.status(400).json({ error: 'URL is required' });
   let normalized;
   try {
@@ -745,6 +913,7 @@ app.post('/api/scan', (req, res) => {
     email, password, instructions,
     mode: mode === 'custom' ? 'custom' : 'auto',
     maxPages: 15,
+    includeConsole: !!includeConsole,
   });
   res.json({ jobId });
 });

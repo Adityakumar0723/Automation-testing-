@@ -138,6 +138,10 @@
     <h2><span class="step-num">2</span>Kya Test Karna Hai?</h2>
     <label>Custom instructions <span class="hint">(optional — khaali chhodo toh poora site scan hoga)</span></label>
     <textarea id="instructions" placeholder="Jaise: 'sirf login aur payment page test karo' ya 'dashboard aur settings check karo'"></textarea>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;">
+      <input type="checkbox" id="includeConsole" style="width:auto;" />
+      <span style="font-size:13px;color:var(--muted);font-weight:500;">Console errors bhi report mein daalo (default: sirf Network/API errors + UI issues aate hain)</span>
+    </label>
     <div class="btns">
       <button class="btn-primary" id="fullScanBtn"><span>🚀</span> Full Auto Scan</button>
       <button class="btn-secondary" id="customScanBtn"><span>🎯</span> Run Custom Test (instructions use karke)</button>

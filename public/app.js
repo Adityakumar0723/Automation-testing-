@@ -2,6 +2,7 @@ const urlInput = document.getElementById('url');
 const emailInput = document.getElementById('email');
 const passwordInput = document.getElementById('password');
 const instructionsInput = document.getElementById('instructions');
+const includeConsoleInput = document.getElementById('includeConsole');
 const fullScanBtn = document.getElementById('fullScanBtn');
 const customScanBtn = document.getElementById('customScanBtn');
 const progressWrap = document.getElementById('progressWrap');
@@ -46,6 +47,7 @@ async function startScan(mode) {
         email: emailInput.value.trim(),
         password: passwordInput.value,
         instructions: instructionsInput.value.trim(),
+        includeConsole: includeConsoleInput.checked,
         mode,
       }),
     });
