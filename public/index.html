@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Website Testing Tool</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #171a23; --border: #2a2f3d; --text: #e7e9ee;
+    --muted: #9aa1b2; --accent: #6c7bff; --accent2: #22c55e; --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+  }
+  header {
+    padding: 28px 32px 12px; border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 24px 20px 60px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 22px; margin-bottom: 20px;
+  }
+  .card h2 { margin-top: 0; font-size: 16px; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  input[type=text], input[type=password], input[type=url], textarea {
+    width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #0d0f16; color: var(--text); font-size: 14px; font-family: inherit;
+  }
+  textarea { min-height: 70px; resize: vertical; }
+  .row { display: flex; gap: 14px; }
+  .row > div { flex: 1; }
+  .btns { display: flex; gap: 12px; margin-top: 18px; flex-wrap: wrap; }
+  button {
+    cursor: pointer; border: none; border-radius: 8px; padding: 11px 18px;
+    font-size: 14px; font-weight: 600; transition: transform .1s ease;
+  }
+  button:active { transform: scale(0.97); }
+  .btn-primary { background: var(--accent); color: white; }
+  .btn-secondary { background: #262b3a; color: var(--text); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  #progressWrap { display: none; }
+  .bar-bg { background: #0d0f16; border-radius: 8px; height: 10px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { background: linear-gradient(90deg, var(--accent), var(--accent2)); height: 100%; width: 0%; transition: width .3s ease; }
+  #logBox {
+    background: #0a0c12; border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; height: 220px; overflow-y: auto; font-family: Consolas, monospace;
+    font-size: 12.5px; color: #c9cedb; margin-top: 12px; white-space: pre-wrap;
+  }
+  #resultBox { display: none; text-align: center; }
+  #resultBox .big { font-size: 40px; margin-bottom: 6px; }
+  .download-btn {
+    background: var(--accent2); color: #06220f; display: inline-block; margin-top: 10px;
+    padding: 13px 26px; border-radius: 9px; text-decoration: none; font-weight: 700; font-size: 15px;
+  }
+  .error-text { color: var(--danger); margin-top: 10px; font-size: 13px; }
+  .badge { display:inline-block; background:#262b3a; color: var(--muted); padding: 2px 8px; border-radius:6px; font-size:11px; margin-left:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔍 Website Testing Tool</h1>
+  <p>URL daalo, login do (optional), aur test chalao — UI, network aur console issues ki DOCX report milegi.</p>
+</header>
+<div class="wrap">
+
+  <div class="card">
+    <h2>1. Website Details</h2>
+    <label>Website URL</label>
+    <input type="url" id="url" placeholder="https://app.schoolhack.ai/auth/login" />
+
+    <div class="row">
+      <div>
+        <label>Login Email / Username <span class="hint">(optional)</span></label>
+        <input type="text" id="email" placeholder="you@example.com" />
+      </div>
+      <div>
+        <label>Password <span class="hint">(optional)</span></label>
+        <input type="password" id="password" placeholder="••••••••" />
+      </div>
+    </div>
+    <p class="hint">Credentials sirf is local session me, tumhare computer pe hi use hote hain — kahin bheje nahi jaate.</p>
+  </div>
+
+  <div class="card">
+    <h2>2. Kya Test Karna Hai?</h2>
+    <label>Custom instructions <span class="hint">(optional — khaali chhodo toh poora site scan hoga)</span></label>
+    <textarea id="instructions" placeholder="Jaise: 'sirf login aur payment page test karo' ya 'dashboard aur settings check karo'"></textarea>
+    <div class="btns">
+      <button class="btn-primary" id="fullScanBtn">🚀 Full Auto Scan</button>
+      <button class="btn-secondary" id="customScanBtn">🎯 Run Custom Test (instructions use karke)</button>
+    </div>
+  </div>
+
+  <div class="card" id="progressWrap">
+    <h2>3. Testing Progress <span class="badge" id="progressBadge"></span></h2>
+    <div class="bar-bg"><div class="bar-fill" id="barFill"></div></div>
+    <div id="logBox"></div>
+  </div>
+
+  <div class="card" id="resultBox">
+    <div class="big">✅</div>
+    <h2 id="resultTitle">Testing complete!</h2>
+    <p class="hint" id="resultSummary"></p>
+    <a class="download-btn" id="downloadBtn" href="#" download>⬇ Download DOCX Report</a>
+  </div>
+
+  <p class="error-text" id="errorText"></p>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
