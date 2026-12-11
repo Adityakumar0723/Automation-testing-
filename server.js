@@ -380,11 +380,14 @@ async function runScan(jobId, { targetUrl, email, password, instructions, mode, 
         log(job, `Clicking "${c.text}" (${i + 1}/${candidates.length})`);
         result = await collectIssuesForClick(page, baseUrl, c, job, shotPath);
         result.sectionLabel = c.text;
+        result.isClick = true;
       } else {
         log(job, `Testing page ${i + 1}/${candidates.length}: ${c.url}`);
         result = await collectIssuesForPage(page, c.url, job, shotPath);
         result.sectionLabel = humanizeSlug(c.url);
+        result.isClick = false;
       }
+      result.loginWasUsed = !!(email && password);
       results.push(result);
     }
 
@@ -413,12 +416,124 @@ const BRAND = '1F4E79';
 const ACCENT_RED = 'B00020';
 const ACCENT_GREEN = '1B6E3C';
 
-const HOW_IT_HAPPENS = {
-  UI: 'This was spotted by visually checking the page. It happens every time this page is opened, so any visitor will see it.',
-  Network: 'A background request this page makes (visible in the browser DevTools → Network tab) failed or returned an error. It happens every time this page loads, in the background, so a user may not notice it directly, but it can cause missing content or broken features.',
-  Console: 'The browser logged a JavaScript error while this page was running (visible in DevTools → Console). It occurs every time this page runs the same code path, and can silently break functionality for all visitors.',
-  'Page Error': 'An uncaught JavaScript exception crashed part of the page while it was running. It happens every time this page hits the same code path, and can stop that part of the page from working for every visitor.',
+const DETAIL_LABEL = { UI: 'Visual Inspection', Network: 'Network Tab Detail', Console: 'Browser Console Detail', 'Page Error': 'Browser Console Detail' };
+
+const ACTUAL_EXPECTED = {
+  UI: {
+    actual: 'The image fails to load and a broken-image placeholder is shown instead of the intended picture.',
+    expected: 'The image should load and display correctly every time this part of the page is shown.',
+  },
+  Network: {
+    actual: 'A request this page makes in the background fails or returns an error response (see the Network tab detail below), visible in the browser\'s DevTools.',
+    expected: 'The request should complete successfully (HTTP 200) so the content or feature that depends on it works normally.',
+  },
+  Console: {
+    actual: 'The browser logs this error in the JavaScript console while the page is running.',
+    expected: 'The page should run with no errors in the console during normal use.',
+  },
+  'Page Error': {
+    actual: 'An uncaught JavaScript exception occurs and can stop part of the page from working.',
+    expected: 'The page should run without uncaught exceptions, so every feature keeps working.',
+  },
 };
+
+function reproSteps(r, targetUrl) {
+  const steps = [`Open ${targetUrl} in a browser.`];
+  if (r.loginWasUsed) steps.push('Log in with a valid email and password.');
+  if (r.isClick) {
+    steps.push(`Click on "${r.sectionLabel}" in the menu/sidebar.`);
+  } else if (r.sectionLabel && r.sectionLabel !== 'Home') {
+    steps.push(`Navigate to the "${r.sectionLabel}" section (${r.url}).`);
+  }
+  steps.push('Open the browser\'s DevTools (F12) and check the Network and Console tabs.');
+  steps.push('Observe the section loading, as described below.');
+  return steps;
+}
+
+function boxedImage(imgData, w, h) {
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: { style: BorderStyle.SINGLE, size: 12, color: 'B7C3D6' },
+      bottom: { style: BorderStyle.SINGLE, size: 12, color: 'B7C3D6' },
+      left: { style: BorderStyle.SINGLE, size: 12, color: 'B7C3D6' },
+      right: { style: BorderStyle.SINGLE, size: 12, color: 'B7C3D6' },
+    },
+    rows: [new TableRow({ children: [
+      new TableCell({
+        shading: { type: ShadingType.CLEAR, fill: 'F4F7FB' },
+        margins: { top: 150, bottom: 150, left: 150, right: 150 },
+        children: [new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new ImageRun({ data: imgData, transformation: { width: w, height: h }, type: 'png' })],
+        })],
+      }),
+    ]})],
+  });
+}
+
+function detailBox(label, text) {
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: { style: BorderStyle.SINGLE, size: 6, color: 'D9A5A5' },
+      bottom: { style: BorderStyle.SINGLE, size: 6, color: 'D9A5A5' },
+      left: { style: BorderStyle.SINGLE, size: 6, color: 'D9A5A5' },
+      right: { style: BorderStyle.SINGLE, size: 6, color: 'D9A5A5' },
+    },
+    rows: [new TableRow({ children: [
+      new TableCell({
+        shading: { type: ShadingType.CLEAR, fill: 'FCEEEE' },
+        margins: { top: 100, bottom: 100, left: 150, right: 150 },
+        children: [
+          new Paragraph({ children: [new TextRun({ text: `🔎 ${label}`, bold: true, color: ACCENT_RED, size: 18 })] }),
+          new Paragraph({ children: [new TextRun({ text, font: 'Consolas', size: 18, color: '333333' })] }),
+        ],
+      }),
+    ]})],
+  });
+}
+
+function banner(text, bg, color) {
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: { style: BorderStyle.SINGLE, size: 4, color: color },
+      bottom: { style: BorderStyle.SINGLE, size: 4, color: color },
+      left: { style: BorderStyle.SINGLE, size: 24, color: color },
+      right: { style: BorderStyle.SINGLE, size: 4, color: bg },
+    },
+    rows: [new TableRow({ children: [
+      new TableCell({
+        shading: { type: ShadingType.CLEAR, fill: bg },
+        margins: { top: 100, bottom: 100, left: 150, right: 150 },
+        children: [new Paragraph({ children: [new TextRun({ text, bold: true, color, size: 24 })] })],
+      }),
+    ]})],
+  });
+}
+
+function calloutBox(label, text, bg, border, textColor) {
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: { style: BorderStyle.SINGLE, size: 6, color: border },
+      bottom: { style: BorderStyle.SINGLE, size: 6, color: border },
+      left: { style: BorderStyle.SINGLE, size: 6, color: border },
+      right: { style: BorderStyle.SINGLE, size: 6, color: border },
+    },
+    rows: [new TableRow({ children: [
+      new TableCell({
+        shading: { type: ShadingType.CLEAR, fill: bg },
+        margins: { top: 100, bottom: 100, left: 150, right: 150 },
+        children: [new Paragraph({ children: [
+          new TextRun({ text: `${label}: `, bold: true, color: textColor }),
+          new TextRun({ text }),
+        ]})],
+      }),
+    ]})],
+  });
+}
 
 function issuesForPage(r) {
   return [
@@ -499,8 +614,14 @@ async function buildDocxReport(jobId, targetUrl, results) {
 
   children.push(new Paragraph({ text: 'Section-by-Section Findings', heading: HeadingLevel.HEADING_1, pageBreakBefore: true }));
 
+  let workingSections = [];
+  let brokenSections = [];
+  let categoryTally = {};
+
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
+    const allIssues = issuesForPage(r);
+
     children.push(new Paragraph({
       text: `${i + 1}. ${labelOf(r)}`,
       heading: HeadingLevel.HEADING_2,
@@ -510,61 +631,89 @@ async function buildDocxReport(jobId, targetUrl, results) {
     children.push(new Paragraph({ children: [new TextRun({ text: r.url, italics: true, color: '555555' })] }));
     children.push(new Paragraph({ text: '' }));
 
+    let imgData = null, imgW = 0, imgH = 0;
     if (fs.existsSync(r.screenshotPath)) {
       try {
         const imgBuffer = fs.readFileSync(r.screenshotPath);
-        const imgData = new Uint8Array(imgBuffer.buffer, imgBuffer.byteOffset, imgBuffer.byteLength);
+        imgData = new Uint8Array(imgBuffer.buffer, imgBuffer.byteOffset, imgBuffer.byteLength);
         const dims = sizeOf(imgData);
-        const maxW = 560;
+        imgW = 500;
         const ratio = dims.height / dims.width;
-        const w = maxW;
-        const h = Math.round(maxW * ratio) > 750 ? 750 : Math.round(maxW * ratio);
-        children.push(new Paragraph({
-          alignment: AlignmentType.CENTER,
-          children: [new ImageRun({
-            data: imgData,
-            transformation: { width: w, height: h },
-            type: 'png',
-          })]
-        }));
+        imgH = Math.round(imgW * ratio) > 700 ? 700 : Math.round(imgW * ratio);
       } catch (e) {
         children.push(new Paragraph({ text: `(screenshot unavailable: ${e.message})` }));
+        imgData = null;
       }
     }
 
-    children.push(new Paragraph({ text: '' }));
-
-    const allIssues = issuesForPage(r);
-
     if (allIssues.length === 0) {
+      workingSections.push(labelOf(r));
+      if (imgData) children.push(boxedImage(imgData, imgW, imgH));
+      children.push(new Paragraph({ text: '' }));
       children.push(new Paragraph({
-        children: [new TextRun({ text: '✔ No issues detected on this section.', color: ACCENT_GREEN, bold: true })]
+        children: [new TextRun({ text: '✔ Working as Expected — no issues found on this section.', color: ACCENT_GREEN, bold: true })]
       }));
     } else {
-      children.push(new Paragraph({
-        children: [new TextRun({ text: `⚠ ${allIssues.length} issue(s) found on this section:`, bold: true, color: ACCENT_RED })]
-      }));
+      brokenSections.push(labelOf(r));
+      const steps = reproSteps(r, targetUrl);
+
       allIssues.forEach(([cat, issue], idx) => {
-        children.push(new Paragraph({
-          spacing: { before: 150 },
-          children: [new TextRun({ text: `Issue ${idx + 1} — [${CATEGORY_OF[cat] || 'Other'} / ${cat}]`, bold: true, color: BRAND })]
-        }));
-        children.push(new Paragraph({
-          bullet: { level: 0 },
-          children: [new TextRun({ text: 'What was found: ', bold: true }), new TextRun({ text: issue })]
-        }));
-        children.push(new Paragraph({
-          bullet: { level: 0 },
-          children: [
-            new TextRun({ text: 'How it happens: ', bold: true }),
-            new TextRun({ text: HOW_IT_HAPPENS[cat] || 'This was observed while testing this section.', italics: true }),
-          ]
-        }));
+        categoryTally[cat] = (categoryTally[cat] || 0) + 1;
+        const ae = ACTUAL_EXPECTED[cat] || { actual: issue, expected: 'This should work without error.' };
+
+        children.push(new Paragraph({ spacing: { before: 250 }, text: '' }));
+        children.push(banner(`🐞  Issue ${idx + 1} — ${CATEGORY_OF[cat] || 'Other'} / ${cat}`, 'DCE6F5', BRAND));
+        children.push(new Paragraph({ text: '' }));
+
+        children.push(new Paragraph({ children: [new TextRun({ text: '📋 Steps to Reproduce', bold: true, color: BRAND })] }));
+        steps.forEach((s) => {
+          children.push(new Paragraph({ numbering: { reference: 'repro-steps', level: 0 }, children: [new TextRun({ text: s })] }));
+        });
+        children.push(new Paragraph({ text: '' }));
+
+        children.push(calloutBox('Actual Behavior', ae.actual, 'FCEEEE', 'E0B4B4', ACCENT_RED));
+        children.push(new Paragraph({ text: '' }));
+        children.push(calloutBox('Expected Behavior', ae.expected, 'EAF6EE', 'A9D3B6', ACCENT_GREEN));
+        children.push(new Paragraph({ text: '' }));
+
+        children.push(new Paragraph({ children: [new TextRun({ text: '📷 Screenshot', bold: true, color: BRAND })] }));
+        children.push(new Paragraph({ text: '' }));
+        if (imgData) children.push(boxedImage(imgData, imgW, imgH));
+        children.push(new Paragraph({ text: '' }));
+
+        children.push(detailBox(DETAIL_LABEL[cat] || 'Technical Detail', issue));
+        children.push(new Paragraph({ text: '' }));
       });
     }
   }
 
-  const doc = new Document({ sections: [{ children }] });
+  children.push(new Paragraph({ text: 'What Worked', heading: HeadingLevel.HEADING_1, pageBreakBefore: true }));
+  if (workingSections.length === 0) {
+    children.push(new Paragraph({ children: [new TextRun({ text: 'Every tested section had at least one issue — see above for details.', color: ACCENT_RED })] }));
+  } else {
+    workingSections.forEach(name => {
+      children.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun({ text: `${name} — working as expected.`, color: ACCENT_GREEN })] }));
+    });
+  }
+
+  const topCategory = Object.entries(categoryTally).sort((a, b) => b[1] - a[1])[0];
+  children.push(new Paragraph({ text: 'Conclusion', heading: HeadingLevel.HEADING_1 }));
+  children.push(new Paragraph({ text: '' }));
+  children.push(new Paragraph({ children: [new TextRun({
+    text: `Out of ${results.length} section(s) tested on ${targetUrl}, ${workingSections.length} worked as expected and ${brokenSections.length} had at least one issue, for a total of ${results.reduce((s, r) => s + issuesForPage(r).length, 0)} issue(s) found. ` +
+      (topCategory ? `The most common type of issue was "${topCategory[0]}" (${topCategory[1]} occurrence(s)). ` : '') +
+      `Backend/network issues indicate problems on the server or with third-party resources, while frontend/UI/console issues point to problems in the page's own code. It is recommended to fix the issues flagged above, starting with any that repeat across many sections, since those affect the most users.`
+  })] }));
+
+  const doc = new Document({
+    numbering: {
+      config: [{
+        reference: 'repro-steps',
+        levels: [{ level: 0, format: 'decimal', text: '%1.', alignment: AlignmentType.START }],
+      }],
+    },
+    sections: [{ children }],
+  });
   const buffer = await Packer.toBuffer(doc);
   const reportPath = path.join(REPORTS_DIR, jobId, 'report.docx');
   fs.writeFileSync(reportPath, buffer);
